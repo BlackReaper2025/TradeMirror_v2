@@ -465,6 +465,92 @@ Alerts must also support timeframe selection.
 
 ---
 
+# TradeLocker / E8 Time Handling Rule (CRITICAL)
+
+There are FOUR distinct clocks involved in one E8/TradeLocker trade, and
+they are NEVER the same clock. Confusing any two of these has already
+caused real trades to silently vanish from the Trade Log and P&L/drawdown
+numbers to be computed against the wrong day — this rule exists so that
+never happens silently again.
+
+1. **TradeLocker server time** — the broker platform's own clock. For E8,
+   this is Europe/Helsinki (EET/EEST), which shifts with EU daylight saving
+   (not US daylight saving, and not aligned to US DST transition dates).
+   E8 resets the **daily drawdown limit at 00:00 server time** — confirmed
+   directly against E8 Markets' own help-center documentation, not assumed.
+2. **E8's exported CSV trade history** — timestamps in these reports are
+   **UTC**, NOT server time and NOT New York time. This is easy to get
+   wrong because it looks plausible as either. Always verify by
+   cross-referencing a known trade's price/size against the app before
+   trusting a timezone assumption on a new export.
+3. **TradeMirror's storage zone** — every trade's `openedAt`/`closedAt` is
+   stored as a **naive wall-clock string in America/New_York**, never UTC,
+   never the broker's server time, never whatever timezone the trader's own
+   machine happens to be set to. This is `STORAGE_ZONE` in
+   `src/lib/serverTime.ts` (also duplicated as a local constant in
+   `tradelockerSync.ts`, `oandaSync.ts`, and `tradeFormat.ts` — keep all of
+   them in sync if this ever changes).
+4. **The device's own OS timezone** — must NEVER be allowed to leak into
+   either storage or display. It happens to be America/New_York on the
+   primary dev machine, which previously masked a real bug: trade times
+   were rendered via `Date.toLocaleTimeString()` with no explicit
+   `timeZone`, so display silently rode on the device's local zone matching
+   New York by coincidence rather than by design. Fixed in
+   `formatTradeTime()` (`src/lib/tradeFormat.ts`) by pinning
+   `timeZone: "America/New_York"` explicitly — never remove that.
+
+## Rules that must be followed forever
+
+- **Everything TradeMirror displays to the user — every trade time, every
+  "Today" boundary — is New York time.** No exceptions, no silent
+  device-local fallbacks. Any new time-formatting function for trade data
+  must pass an explicit `timeZone: "America/New_York"` (or equivalent),
+  never rely on the runtime's default.
+- **Never assume a broker/CSV timestamp's zone.** Verify it against a
+  known price/size/time match in the app before trusting it. E8's CSV
+  export is UTC; TradeLocker's own server clock is Helsinki; neither is
+  New York, and a wrong assumption here silently corrupts every trade it
+  touches.
+- **"Today" for P&L and drawdown purposes follows the account's own
+  prop-firm server-day reset** (`getServerDayBoundsInStorageZone()` in
+  `src/lib/serverTime.ts`), not local midnight, not UTC midnight, and not
+  New York midnight. For E8 this means "today" runs roughly 5–6 PM ET to
+  5–6 PM ET (Helsinki midnight, translated), not midnight-to-midnight —
+  this governs the Dashboard's daily gauge, Today's P&L, and the risk
+  engine's daily-drawdown check identically, so they can never disagree
+  with each other.
+- **Trades sync into TradeMirror only via the "Sync Now" button in
+  Settings** (manual trigger, `syncTradeLockerAccount()` in
+  `tradelockerSync.ts`) — there is no background/automatic poll. Sync reads
+  TradeLocker's live positions, open orders, and full order history, and
+  reconstructs three categories of trade:
+  - currently open positions (created live),
+  - positions that closed since the last sync (closed live, split into one
+    row per partial-close fill to match TradeLocker's own journal), and
+  - positions that were **opened AND closed entirely between two syncs**
+    (or before the account was ever synced) — these are invisible to the
+    first two paths and must be reconstructed from order history alone, or
+    they silently never appear at all.
+- **`tradeRef` (Trade ID/Ref) is always the broker Position ID, never an
+  Order ID** — on every row this sync ever writes, including split-leg
+  rows, for the lifetime of the trade. This was a real bug (closing an
+  open position used to overwrite `tradeRef` with the closing order's ID)
+  and must never regress.
+- **A CSV export from the prop firm (E8) is the master record.** When
+  reconciling, broker-reported entry/exit/stop/target/net-P&L values win
+  over anything TradeMirror estimated or backfilled on its own. Net P&L
+  for a trade is Profit + Commission + Swap from the broker report — `fees`
+  is a separate informational field, never subtracted a second time
+  anywhere stats are aggregated.
+- **User-authored content (screenshots, journal entries, technical notes)
+  is sacrosanct and must survive any reconciliation.** If a manually-logged
+  trade turns out to duplicate an auto-synced one, keep the journaled row,
+  correct its numbers from the broker record, and re-link any orphaned
+  photos/journal entries rather than deleting the richer row. Never discard
+  a trade's narrative content to make the data model tidier.
+
+---
+
 # Risk Philosophy
 
 Required protections:

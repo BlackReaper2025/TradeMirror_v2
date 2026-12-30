@@ -1,0 +1,42 @@
+{
+  "description": "TradeMirror memory lifecycle; install as .codex/hooks.json after review.",
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "startup|resume|clear|fork",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -B -c \"import pathlib,runpy,subprocess; root=pathlib.Path(subprocess.check_output(['git','--no-optional-locks','rev-parse','--show-toplevel'],text=True).strip()); runpy.run_path(str(root/'tools/project_memory/hook.py'),run_name='__main__')\"",
+            "commandWindows": "python -B -c \"import pathlib,runpy,subprocess; root=pathlib.Path(subprocess.check_output(['git','--no-optional-locks','rev-parse','--show-toplevel'],text=True).strip()); runpy.run_path(str(root/'tools/project_memory/hook.py'),run_name='__main__')\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -B -c \"import pathlib,runpy,subprocess; root=pathlib.Path(subprocess.check_output(['git','--no-optional-locks','rev-parse','--show-toplevel'],text=True).strip()); runpy.run_path(str(root/'tools/project_memory/hook.py'),run_name='__main__')\"",
+            "commandWindows": "python -B -c \"import pathlib,runpy,subprocess; root=pathlib.Path(subprocess.check_output(['git','--no-optional-locks','rev-parse','--show-toplevel'],text=True).strip()); runpy.run_path(str(root/'tools/project_memory/hook.py'),run_name='__main__')\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -B -c \"import pathlib,runpy,subprocess; root=pathlib.Path(subprocess.check_output(['git','--no-optional-locks','rev-parse','--show-toplevel'],text=True).strip()); runpy.run_path(str(root/'tools/project_memory/hook.py'),run_name='__main__')\"",
+            "commandWindows": "python -B -c \"import pathlib,runpy,subprocess; root=pathlib.Path(subprocess.check_output(['git','--no-optional-locks','rev-parse','--show-toplevel'],text=True).strip()); runpy.run_path(str(root/'tools/project_memory/hook.py'),run_name='__main__')\"",
+            "timeout": 3
+          }
+        ]
+      }
+    ]
+  }
+}

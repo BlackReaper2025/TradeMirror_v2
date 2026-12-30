@@ -18,7 +18,7 @@ import { trades, executions, tradeIdeas } from "../db/schema";
 import { getAccountProfile, recalculateDailyStats, updateAccountBalance } from "../db/queries";
 import { tradeEvents } from "./tradeEvents";
 import { looksLikeStopOut, recordStopOutCooldown } from "./riskEngine";
-import { utcMsToZonedWallTimeStr } from "./timezone";
+import { utcMsToZonedWallTimeStr, STORAGE_ZONE } from "./timezone";
 
 type TlRow = Record<string, string | null>;
 interface TlInstrument { tradableInstrumentId: string | number; name: string; }
@@ -32,15 +32,14 @@ export interface TlSyncResult {
 }
 
 // The rest of the app stores trades.openedAt/closedAt as NAIVE wall-clock
-// strings in this zone (see src/lib/serverTime.ts's STORAGE_ZONE) — not raw
-// UTC ISO strings. A plain `new Date(ms).toISOString()` (what this used to
-// do) produces a "...Z"-suffixed UTC string, which silently broke
+// strings in STORAGE_ZONE (imported above from ./timezone) — not raw UTC ISO
+// strings. A plain `new Date(ms).toISOString()` (what this used to do)
+// produces a "...Z"-suffixed UTC string, which silently broke
 // recalculateDailyStats's day-boundary comparison (a naive string range
 // check against trades.closedAt) and could shift a trade onto the wrong
 // calendar day or off any day entirely, depending on the gap between UTC
 // and this zone. Broker timestamps are UTC, so they need the same
 // zone conversion "Server Time" manual entries already get.
-const STORAGE_ZONE = "America/New_York";
 
 function msToStorageZone(ms: string | number | null | undefined): string | null {
   if (ms == null) return null;
@@ -179,13 +178,41 @@ export async function syncTradeLockerAccount(accountId: string): Promise<TlSyncR
     return candidates;
   }
 
-  // A reducing fill is "already recorded" once some trades row carries its
-  // order id as tradeRef — every split-leg row this sync creates is tagged
-  // that way specifically so a repeated sync recognizes it and never splits
-  // the same closing fill into a second row.
-  async function tradeExistsForOrderId(orderId: string): Promise<boolean> {
-    const rows = await db.select().from(trades).where(eq(trades.tradeRef, orderId)).limit(1);
+  // A reducing fill is "already recorded" once a trades row exists with the
+  // deterministic id this sync gives every split-leg row (see
+  // createSplitLegTrade below) — checked against the row's own id rather
+  // than tradeRef so tradeRef stays free to always display the broker
+  // Position ID (never an order id) on every row this sync writes.
+  async function tradeExistsForOrderId(brokerPositionId: string, orderId: string): Promise<boolean> {
+    const rows = await db.select().from(trades).where(eq(trades.id, `t-tl-${brokerPositionId}-${orderId}`)).limit(1);
     return rows.length > 0;
+  }
+
+  // Shared by both the partial-close-while-still-open path and the
+  // final-closure path below — each needs "every reducing fill against this
+  // position that doesn't have a Trade Log row yet," oldest first.
+  async function findUnrecordedReducingFills(
+    rows: TlRow[], positionId: string, positionSide: "long" | "short"
+  ): Promise<TlRow[]> {
+    const fills = findAllReducingFills(rows, positionId, positionSide);
+    const alreadyRecorded = await Promise.all(fills.map((f) => tradeExistsForOrderId(positionId, String(f.id))));
+    return fills.filter((_, i) => !alreadyRecorded[i]);
+  }
+
+  // Best-effort compensating cleanup for a partial tradeIdeas -> trades ->
+  // executions insert failure. There's no real DB transaction available here
+  // (Drizzle over this app's sqlite-proxy driver has no db.transaction()
+  // anywhere in the codebase), so without this, a failure partway through
+  // that sequence leaves a tradeIdeas row committed with nothing else —
+  // every future sync retries the identical insert and hits a permanent
+  // primary-key conflict, silently and forever failing to reconcile that
+  // position. Deleting is safe even for a row that was never created (a
+  // DELETE with no match is a no-op), so this unconditionally attempts every
+  // table regardless of how far the failed insert sequence actually got.
+  async function rollbackPartialInsert(ideaId: string, tradeId: string): Promise<void> {
+    try { await db.delete(executions).where(eq(executions.tradeId, tradeId)); } catch { /* best-effort */ }
+    try { await db.delete(trades).where(eq(trades.id, tradeId)); } catch { /* best-effort */ }
+    try { await db.delete(tradeIdeas).where(eq(tradeIdeas.id, ideaId)); } catch { /* best-effort */ }
   }
 
   // Creates one Trade Log row for a single reducing fill — a completed leg
@@ -215,7 +242,7 @@ export async function syncTradeLockerAccount(accountId: string): Promise<TlSyncR
       size: legQty ?? undefined,
       closedAt: legClosedAt,
       exitPrice: legExitPrice ?? undefined,
-      tradeRef: orderId,
+      tradeRef: brokerPositionId,
       syncNotes: note,
     });
     touchedDays.add(legClosedAt.slice(0, 10));
@@ -237,7 +264,11 @@ export async function syncTradeLockerAccount(accountId: string): Promise<TlSyncR
     const targetPrice = tpOrder ? (toNum(tpOrder.price) ?? toNum(tpOrder.stopPrice)) : null;
 
     const existing = await db.select().from(executions)
-      .where(and(eq(executions.accountId, accountId), eq(executions.brokerPositionId, brokerPositionId)))
+      .where(and(
+        eq(executions.accountId, accountId),
+        eq(executions.broker, "tradelocker"),
+        eq(executions.brokerPositionId, brokerPositionId),
+      ))
       .limit(1);
 
     if (existing.length === 0) {
@@ -274,6 +305,7 @@ export async function syncTradeLockerAccount(accountId: string): Promise<TlSyncR
         result.opened++;
       } catch (err) {
         result.errors.push(`Position ${brokerPositionId}: ${String(err)}`);
+        await rollbackPartialInsert(ideaId, tradeId);
       }
     } else {
       // Already tracked and still open — refresh SL/TP in case they were
@@ -293,26 +325,154 @@ export async function syncTradeLockerAccount(accountId: string): Promise<TlSyncR
         const EPS = 1e-9;
         const isPartialClose = exec.quantity != null && qty != null && qty < exec.quantity - EPS;
         if (isPartialClose) {
-          const fills = findAllReducingFills(await getHistory(), brokerPositionId, side);
-          for (const fill of fills) {
-            if (await tradeExistsForOrderId(String(fill.id))) continue;
-            await createSplitLegTrade({ brokerPositionId, fill, symbol, side, entryPrice, stopPrice, targetPrice, openedAtIso });
-            result.split++;
+          const pendingFills = await findUnrecordedReducingFills(await getHistory(), brokerPositionId, side);
+          for (const fill of pendingFills) {
+            try {
+              await createSplitLegTrade({ brokerPositionId, fill, symbol, side, entryPrice, stopPrice, targetPrice, openedAtIso });
+              result.split++;
+            } catch (err) {
+              result.errors.push(`Position ${brokerPositionId} split leg ${String(fill.id)}: ${String(err)}`);
+            }
           }
         }
 
         await db.update(trades).set({
           instrument: symbol,
+          // Refreshed every sync (not just at initial insert) because the
+          // broker recomputes avgPrice whenever the trader adds to this
+          // position — without this, entryPrice went stale forever the
+          // moment a position was scaled, corrupting every downstream P&L/
+          // R-multiple calculation for the rest of its life.
+          entryPrice: entryPrice ?? undefined,
           stopPrice: stopPrice ?? undefined,
           targetPrice: targetPrice ?? undefined,
           size: qty ?? undefined, // broker-reported current remaining size — authoritative
         }).where(eq(trades.id, exec.tradeId));
         await db.update(executions).set({
+          entryPrice: entryPrice ?? undefined,
           stopPrice: stopPrice ?? undefined,
           targetPrice: targetPrice ?? undefined,
           quantity: qty ?? undefined,
         }).where(eq(executions.id, exec.id));
         result.updated++;
+      }
+    }
+  }
+
+  // ── Backfill positions that were opened AND closed entirely between two
+  // syncs (or before the very first sync ever ran) ──
+  // The loop above only ever discovers a position by seeing it in the
+  // currently-open positions list, and the closure-detection loop below only
+  // ever closes a position this sync already knows about (tracked via an
+  // executions row). A trade that round-tripped open-to-closed inside that
+  // gap was never open at the moment of any sync, so neither loop ever sees
+  // it — it's simply missing, with no error to report. This reconstructs
+  // those from order history: any positionId that appears in filled history
+  // but has neither a live position nor an existing executions row.
+  {
+    const trackedRows = await db.select({ brokerPositionId: executions.brokerPositionId }).from(executions)
+      .where(and(eq(executions.accountId, accountId), eq(executions.broker, "tradelocker")));
+    const trackedPositionIds = new Set(trackedRows.map((r) => r.brokerPositionId).filter((id): id is string => id != null));
+    const openPositionIdSet = new Set(positions.map((p) => String(p.id)));
+
+    const filledByPosition = new Map<string, TlRow[]>();
+    for (const row of await getHistory()) {
+      if (String(row.status) !== "Filled") continue;
+      const pid = row.positionId != null ? String(row.positionId) : null;
+      if (!pid || trackedPositionIds.has(pid) || openPositionIdSet.has(pid)) continue;
+      if (!filledByPosition.has(pid)) filledByPosition.set(pid, []);
+      filledByPosition.get(pid)!.push(row);
+    }
+
+    for (const [brokerPositionId, fills] of filledByPosition) {
+      fills.sort((a, b) => (toNum(a.createdDate) ?? 0) - (toNum(b.createdDate) ?? 0));
+      const openingSide = String(fills[0].side).toLowerCase();
+      const side: "long" | "short" = openingSide === "sell" ? "short" : "long";
+      const entryFills = fills.filter((f) => String(f.side).toLowerCase() === openingSide);
+      const exitFills  = fills.filter((f) => String(f.side).toLowerCase() !== openingSide);
+      // No reducing fill yet means this position is still genuinely open but
+      // absent from the live positions list for some other reason (stale
+      // read, race with the broker) — safer to leave it alone this sync than
+      // guess at a close that hasn't happened, since it'll be picked up
+      // correctly next time either way.
+      if (exitFills.length === 0) continue;
+
+      const entryQty = entryFills.reduce((sum, f) => sum + (toNum(f.filledQty) ?? 0), 0);
+      const entryPrice = entryQty > 0
+        ? entryFills.reduce((sum, f) => sum + (toNum(f.avgPrice) ?? 0) * (toNum(f.filledQty) ?? 0), 0) / entryQty
+        : toNum(entryFills[0].avgPrice);
+
+      const rawName = instrumentName.get(String(fills[0].tradableInstrumentId)) ?? `#${fills[0].tradableInstrumentId}`;
+      const symbol = normalizeInstrumentName(rawName);
+      const openedAtIso = msToStorageZone(entryFills[0].createdDate) ?? msToStorageZone(entryFills[0].lastModified) ?? nowStorageZone();
+
+      const finalExit = exitFills[exitFills.length - 1];
+      const earlierExits = exitFills.slice(0, -1);
+      const closedAtIso = msToStorageZone(finalExit.lastModified) ?? msToStorageZone(finalExit.createdDate) ?? nowStorageZone();
+      const exitPrice = toNum(finalExit.avgPrice);
+      // Earlier exits get split off into their own rows below (createSplitLegTrade,
+      // each sized to its own fill) — this row's own size must be only what
+      // its own final fill closed, not the full original entry size, or the
+      // split leg(s) and the main row double-count the quantity already
+      // accounted for in the split-off leg(s).
+      const earlierExitQty = earlierExits.reduce((sum, f) => sum + (toNum(f.filledQty) ?? 0), 0);
+      const finalLegQty = Math.max(0, entryQty - earlierExitQty);
+
+      const ideaId  = `idea-tl-${brokerPositionId}`;
+      const tradeId = `t-tl-${brokerPositionId}`;
+      let coreInsertOk = false;
+      try {
+        await db.insert(tradeIdeas).values({
+          id: ideaId, symbol, direction: side, orderType: "market",
+          intendedEntry: entryPrice ?? undefined,
+          lifecycleState: "closed",
+          disciplineState: "Synced from TradeLocker — opened and closed outside TradeMirror's planning flow, reconstructed from order history because it was already closed the first time TradeMirror saw this account.",
+          createdAt: openedAtIso,
+          closedAt: closedAtIso,
+        });
+        await db.insert(trades).values({
+          id: tradeId, accountId, openedAt: openedAtIso,
+          instrument: symbol, side,
+          entryPrice: entryPrice ?? undefined,
+          size: finalLegQty || undefined,
+          closedAt: closedAtIso,
+          exitPrice: exitPrice ?? undefined,
+          tradeRef: brokerPositionId,
+          syncNotes: "Backfilled from TradeLocker order history — no SL/TP available since this position had already closed before TradeMirror ever saw it open.",
+        });
+        await db.insert(executions).values({
+          id: `exec-${brokerPositionId}`, tradeIdeaId: ideaId, accountId, tradeId,
+          broker: "tradelocker", brokerPositionId, status: "closed",
+          entryPrice: entryPrice ?? undefined,
+          quantity: finalLegQty || undefined,
+          openedAt: openedAtIso,
+          closedAt: closedAtIso,
+        });
+        touchedDays.add(closedAtIso.slice(0, 10));
+        result.opened++;
+        result.closed++;
+        coreInsertOk = true;
+      } catch (err) {
+        result.errors.push(`Position ${brokerPositionId} (backfilled from history): ${String(err)}`);
+        await rollbackPartialInsert(ideaId, tradeId);
+      }
+
+      // Split-leg rows are independent of the main row above (their own id,
+      // their own idempotency check) — a failure here shouldn't roll back a
+      // main row that already inserted successfully, and a failure in the
+      // main row above means there's nothing valid left to split legs onto.
+      if (!coreInsertOk) continue;
+      for (const fill of earlierExits) {
+        try {
+          if (await tradeExistsForOrderId(brokerPositionId, String(fill.id))) continue;
+          await createSplitLegTrade({
+            brokerPositionId, fill, symbol, side,
+            entryPrice, stopPrice: null, targetPrice: null, openedAtIso,
+          });
+          result.split++;
+        } catch (err) {
+          result.errors.push(`Position ${brokerPositionId} split leg ${String(fill.id)}: ${String(err)}`);
+        }
       }
     }
   }
@@ -331,29 +491,29 @@ export async function syncTradeLockerAccount(accountId: string): Promise<TlSyncR
     let closedAtUtcMs = Date.now(); // for cooldown math — never derive a moment back out of the naive storage string
     if (exec.tradeId) {
       const tradeRow = (await db.select().from(trades).where(eq(trades.id, exec.tradeId)).limit(1))[0];
-      const fills = tradeRow && exec.brokerPositionId
-        ? findAllReducingFills(await getHistory(), exec.brokerPositionId, tradeRow.side)
-        : [];
       // Every fill except the last is an earlier partial close that hasn't
       // been split into its own row yet (e.g. the position went from open
       // straight to fully-closed between two syncs, so the "still open"
       // branch above never got a chance to split it off). The last fill is
       // what actually closes this row — matches TradeLocker's own journal:
       // one row per reducing fill, this row representing the final leg.
-      const unsplit = tradeRow
-        ? await Promise.all(fills.map(async (f) => (await tradeExistsForOrderId(String(f.id))) ? null : f))
+      const pending = tradeRow && exec.brokerPositionId
+        ? await findUnrecordedReducingFills(await getHistory(), exec.brokerPositionId, tradeRow.side)
         : [];
-      const pending = unsplit.filter((f): f is TlRow => f !== null);
       const finalFill = pending.length > 0 ? pending[pending.length - 1] : null;
       const earlierFills = pending.slice(0, -1);
 
       if (tradeRow) {
         for (const f of earlierFills) {
-          await createSplitLegTrade({
-            brokerPositionId: exec.brokerPositionId!, fill: f, symbol: tradeRow.instrument, side: tradeRow.side,
-            entryPrice: tradeRow.entryPrice, stopPrice: exec.stopPrice, targetPrice: exec.targetPrice, openedAtIso: tradeRow.openedAt,
-          });
-          result.split++;
+          try {
+            await createSplitLegTrade({
+              brokerPositionId: exec.brokerPositionId!, fill: f, symbol: tradeRow.instrument, side: tradeRow.side,
+              entryPrice: tradeRow.entryPrice, stopPrice: exec.stopPrice, targetPrice: exec.targetPrice, openedAtIso: tradeRow.openedAt,
+            });
+            result.split++;
+          } catch (err) {
+            result.errors.push(`Position ${exec.brokerPositionId} split leg ${String(f.id)}: ${String(err)}`);
+          }
         }
       }
 
@@ -364,10 +524,14 @@ export async function syncTradeLockerAccount(accountId: string): Promise<TlSyncR
       }
 
       // pnl/fees intentionally left unset — see the note on createSplitLegTrade above.
+      // tradeRef is deliberately NOT touched here — it was set to the broker
+      // Position ID when this row was created (open-positions loop above)
+      // and stays that way for the row's whole lifecycle; the closing fill
+      // has its own order id, which is never what should show as this
+      // trade's Trade ID/Ref.
       await db.update(trades).set({
         closedAt: closedAtIso,
         exitPrice: exitPrice ?? undefined,
-        tradeRef: finalFill ? String(finalFill.id) : undefined,
       }).where(eq(trades.id, exec.tradeId));
       touchedDays.add(closedAtIso.slice(0, 10));
 
@@ -387,11 +551,11 @@ export async function syncTradeLockerAccount(accountId: string): Promise<TlSyncR
     result.closed++;
   }
 
-  // ── Backfill: retroactively estimate P&L for trades closed before this
-  // diagnostic existed (e.g. legs already recorded by an earlier sync) — one
-  // pass per trade, skipped on future syncs once a note is present. Matches
-  // via tradeRef (the closing order id) against order history to find the
-  // tradableInstrumentId/routeId the estimate needs.
+  // ── Housekeeping pass over every closed trade this account has: move any
+  // sync-generated lines that strayed into the user's own technicalNotes
+  // over to syncNotes, repair rows written before the storage-zone fix
+  // existed, and re-validate daily_stats. Runs every sync (not just on
+  // rows freshly closed this pass) so nothing is stuck unrepaired forever.
   const closedTrades = await db.select().from(trades)
     .where(and(eq(trades.accountId, accountId), isNotNull(trades.closedAt), isNotNull(trades.exitPrice)));
   for (const t of closedTrades) {

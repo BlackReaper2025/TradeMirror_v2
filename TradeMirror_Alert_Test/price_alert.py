@@ -4,6 +4,7 @@ import time
 import threading
 from pathlib import Path
 from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 
 import requests
 from dotenv import load_dotenv
@@ -24,13 +25,20 @@ GRANULARITY = {
     "1W": "W", "1D": "D", "4H": "H4", "1H": "H1",
     "15M": "M15", "5M": "M5", "1M": "M1",
 }
+# OANDA candle "time" marks the candle's OPEN, not its close — needed to
+# compute when a reversal candle actually closed for S/D reversal alerts.
+GRANULARITY_SECONDS = {
+    "W": 604800, "D": 86400, "H4": 14400, "H1": 3600,
+    "M15": 900, "M5": 300, "M1": 60,
+}
 RSI_MACD_POLL_SECONDS = 60
 
 # Shared with the TradeMirror app (see src/pages/AnalyticsV3.tsx), which reads/
-# writes the same two files so both processes agree regardless of OS or cwd.
+# writes the same files so both processes agree regardless of OS or cwd.
 TRADEMIRROR_DIR = Path.home() / ".trademirror"
 ALERTS_FILE = TRADEMIRROR_DIR / "alerts.json"
 ALERT_LOG_FILE = TRADEMIRROR_DIR / "alert_log.json"
+REVERSAL_SETTINGS_FILE = TRADEMIRROR_DIR / "reversal_settings.json"
 
 headers = {
     "Authorization": f"Bearer {OANDA_API_TOKEN}"
@@ -49,6 +57,13 @@ _io_lock = threading.RLock()
 
 def utc_now():
     return datetime.now(timezone.utc).isoformat()
+
+
+def _format_et(iso_utc):
+    # Matches the app's canonical display convention (America/New_York — see
+    # SESSION_LOCAL_ZONE in src/pages/AnalyticsV3.tsx).
+    dt = datetime.fromisoformat(iso_utc).astimezone(ZoneInfo("America/New_York"))
+    return dt.strftime("%b %d, %I:%M %p ET").replace(" 0", " ")
 
 
 def send_telegram(message):
@@ -93,6 +108,22 @@ def load_alert_log():
 
 def save_alert_log(log_entries):
     save_json_file(ALERT_LOG_FILE, log_entries)
+
+
+def load_reversal_settings():
+    """Reads the Reversal indicator's pattern-group + tapped-zone settings
+    written by AnalyticsV3.tsx (reversalSettingsJsonPath effect) — this is
+    how the S/D reversal alert engine sees the user's actual chart
+    configuration instead of guessing at a hardcoded default that can
+    silently drift from what's really enabled. Falls back to the app's own
+    factory defaults if the file is missing (fresh install) or unreadable."""
+    data = load_json_file(REVERSAL_SETTINGS_FILE, None)
+    if not isinstance(data, dict):
+        return DEFAULT_REVERSAL_PATTERN_NAMES, True
+    names = data.get("patternNames")
+    pattern_names = set(names) if isinstance(names, list) and names else DEFAULT_REVERSAL_PATTERN_NAMES
+    show_tapped_zone = bool(data.get("showTappedZone", True))
+    return pattern_names, show_tapped_zone
 
 
 def get_notification_setting(alert, key):
@@ -194,7 +225,7 @@ def alert_hit(price, alert):
     return _directional_hit(price, alert)
 
 
-def log_triggered_alert(alert, instrument, hit_price):
+def log_triggered_alert(alert, instrument, hit_price, extra=None):
     log_entries = load_alert_log()
 
     log_entries.append({
@@ -206,7 +237,8 @@ def log_triggered_alert(alert, instrument, hit_price):
         "direction": alert["direction"],
         "alert_price": alert["price"],
         "hit_price": round(hit_price, 5),
-        "notifications": alert.get("notifications", {})
+        "notifications": alert.get("notifications", {}),
+        **(extra or {}),
     })
 
     save_alert_log(log_entries)
@@ -342,14 +374,6 @@ def run_stream_supervisor(account_id):
 # trigger conditions mirror the evaluate() effect in src/pages/AnalyticsV3.tsx,
 # so a "watching" alert behaves identically whether the app is open or not.
 
-def fetch_closes(instrument, granularity, count=200):
-    url = f"{OANDA_BASE}/instruments/{instrument}/candles"
-    params = {"granularity": granularity, "count": count, "price": "M"}
-    response = requests.get(url, headers=headers, params=params)
-    response.raise_for_status()
-    return [float(c["mid"]["c"]) for c in response.json()["candles"]]
-
-
 def compute_ema_series(closes, period):
     n = len(closes)
     if n == 0 or period == 0:
@@ -404,6 +428,29 @@ def compute_macd_histogram(closes, fast=12, slow=26, signal=9):
     return [m - s for m, s in zip(macd_line, signal_line)]
 
 
+def alert_created_epoch(alert):
+    """Parses an alert's created_at_utc (JS Date.toISOString(), e.g.
+    '2026-08-30T15:04:05.123Z') into UTC epoch seconds, or None if missing/
+    unparseable. Used to gate every candle-poll-based alert kind (RSI, RSI×
+    MACD, S/D reversal) against firing on a candle that closed BEFORE the
+    alert existed — without this, a freshly created alert immediately fires
+    on whatever the current latest candle happens to already satisfy (e.g.
+    a cross or reversal from days ago, still "latest" because the market's
+    been closed since), which looks exactly like a retroactive/stale
+    trigger to the user. This is the same problem above/below/crosses
+    alerts already solve with their armed_state arming logic — this is that
+    same guarantee for candle-close-based alert kinds."""
+    t = alert.get("created_at_utc")
+    if not t:
+        return None
+    if t.endswith("Z"):
+        t = t[:-1] + "+00:00"
+    try:
+        return datetime.fromisoformat(t).timestamp()
+    except ValueError:
+        return None
+
+
 RSI_CONDITION_LABEL = {
     "cross_above_70": "RSI crossed above 70",
     "cross_below_30": "RSI crossed below 30",
@@ -432,15 +479,20 @@ def evaluate_rsi_and_macd_alerts():
         for tf in a["rsiMacdConfig"]["timeframes"]:
             needed.add((a["instrument"], tf))
 
-    closes_by_key = {}
+    candles_by_key = {}
     for instrument, tf in needed:
         granularity = GRANULARITY.get(tf)
         if not granularity:
             continue
         try:
-            closes = fetch_closes(instrument, granularity)
-            if len(closes) >= 40:
-                closes_by_key[(instrument, tf)] = closes
+            # Shared with the S/D reversal loop below — an RSI/MACD alert and
+            # an S/D reversal alert on the same (instrument, timeframe) reuse
+            # one fetch instead of each hitting OANDA separately. Includes
+            # the still-forming last candle deliberately (same as the old
+            # fetch_closes), since RSI/MACD alerts are meant to react live.
+            candles = fetch_candles_cached(instrument, granularity, 200)
+            if len(candles) >= 40:
+                candles_by_key[(instrument, tf)] = candles
         except requests.exceptions.RequestException as exc:
             print(f"Candle fetch failed for {instrument} {tf}: {exc}")
 
@@ -450,10 +502,18 @@ def evaluate_rsi_and_macd_alerts():
 
     for alert in rsi_alerts:
         config = alert["rsiConfig"]
+        created_epoch = alert_created_epoch(alert)
         for tf in config["timeframes"]:
-            closes = closes_by_key.get((alert["instrument"], tf))
-            if not closes:
+            candles = candles_by_key.get((alert["instrument"], tf))
+            if not candles:
                 continue
+            # The RSI cross detected below (prev bar -> last bar) happened AT
+            # the last bar's close time — if that's before this alert existed,
+            # it's a stale, already-happened cross, not a fresh signal, and
+            # must not fire (see alert_created_epoch's docstring).
+            if created_epoch is not None and _candle_time_epoch(candles[-1]) <= created_epoch:
+                continue
+            closes = [c["close"] for c in candles]
             rsi = compute_rsi_series(closes, 14)
             prev_rsi, curr_rsi = rsi[-2], rsi[-1]
             condition = config["condition"]
@@ -478,10 +538,14 @@ def evaluate_rsi_and_macd_alerts():
 
     for alert in macd_alerts:
         config = alert["rsiMacdConfig"]
+        created_epoch = alert_created_epoch(alert)
         for tf in config["timeframes"]:
-            closes = closes_by_key.get((alert["instrument"], tf))
-            if not closes:
+            candles = candles_by_key.get((alert["instrument"], tf))
+            if not candles:
                 continue
+            if created_epoch is not None and _candle_time_epoch(candles[-1]) <= created_epoch:
+                continue
+            closes = [c["close"] for c in candles]
             rsi = compute_rsi_series(closes, 14)
             hist = compute_macd_histogram(closes, 12, 26, 9)
             prev_hist, curr_hist = hist[-2], hist[-1]
@@ -543,10 +607,597 @@ def run_rsi_macd_supervisor():
         time.sleep(RSI_MACD_POLL_SECONDS)
 
 
+# ─── Supply/Demand Reversal alerts ─────────────────────────────────────────
+#
+# Fires when a reversal candle closes on/inside a supply or demand zone, at
+# one of three fixed timeframe pairings. Neither zone detection nor
+# reversal-candle detection can ride the tick stream or the RSI/MACD poll
+# above, so this gets its own poll loop, same shape as
+# run_rsi_macd_supervisor. The zone math below is a line-for-line port of
+# src/lib/supplyDemand.ts's computeSupplyDemandZones, and the pattern math is
+# a port of detectCandlePatterns in src/pages/AnalyticsV3.tsx — keep both in
+# sync with this file if the TS side ever changes, the same way the RSI/MACD
+# math above mirrors src-tauri/src/indicators.rs.
+
+SD_REVERSAL_POLL_SECONDS = 60
+
+# tier -> (reversal candle granularity, zone granularity). Mirrors
+# SD_REVERSAL_TIERS in src/components/panels/AlertsPanel.tsx.
+SD_REVERSAL_TIERS = {
+    1: ("1H", "1D"),
+    2: ("15M", "4H"),
+    3: ("5M", "1H"),
+}
+
+# Same default set the chart uses out of the box (DEFAULT_REVERSAL_GROUPS in
+# AnalyticsV3.tsx, expanded via REVERSAL_PATTERN_GROUPS) — fixed here rather
+# than reading the user's on-chart preference, since that preference lives in
+# the browser/webview and isn't visible to this process, and the user wants
+# this alert to work the same regardless of what's toggled on the chart.
+DEFAULT_REVERSAL_PATTERN_NAMES = {
+    "Bullish Engulfing", "Bearish Engulfing",
+    "Bullish Engulfing Variant", "Bearish Engulfing Variant",
+    "Hammer", "Hanging Man",
+    "Dragonfly Doji",
+    "Inverted Hammer", "Shooting Star",
+}
+
+
+def fetch_candles(instrument, granularity, count=200):
+    """Full OHLC + completeness + timestamp per candle, chronological
+    (oldest -> newest, same order OANDA returns them in) — keeps everything
+    compute_supply_demand_zones and detect_candle_patterns need, unlike a
+    closes-only fetch."""
+    url = f"{OANDA_BASE}/instruments/{instrument}/candles"
+    params = {"granularity": granularity, "count": count, "price": "M"}
+    response = requests.get(url, headers=headers, params=params)
+    response.raise_for_status()
+    out = []
+    for c in response.json()["candles"]:
+        mid = c["mid"]
+        out.append({
+            "time": c["time"],
+            "complete": bool(c["complete"]),
+            "open": float(mid["o"]),
+            "high": float(mid["h"]),
+            "low": float(mid["l"]),
+            "close": float(mid["c"]),
+        })
+    return out
+
+
+# Shared cache across the RSI/MACD and S/D reversal poll loops, keyed by
+# (instrument, granularity). Without this, an RSI alert and an S/D reversal
+# alert referencing the same (instrument, timeframe) pair each independently
+# fetch it every ~60s cycle, and a slow-moving timeframe (e.g. the "1D" zone
+# candles behind a tier-1 S/D reversal alert) gets refetched and its zones
+# recomputed every single cycle even though a daily bar only closes once a
+# day. TTLs are chosen relative to how often a candle of that granularity can
+# actually produce new information, not the poll cadence.
+CANDLE_CACHE_TTL_SECONDS = {
+    "D":   900,   # 15 min — a daily bar only closes once a day
+    "H4":  300,   # 5 min
+    "H1":  120,   # 2 min
+    "M15": 45,
+    "M5":  20,
+    "M1":  10,
+}
+DEFAULT_CANDLE_CACHE_TTL_SECONDS = 30
+
+_candle_cache = {}
+_candle_cache_lock = threading.Lock()
+
+
+def fetch_candles_cached(instrument, granularity, count):
+    """TTL-cached wrapper around fetch_candles, shared by every poll loop.
+    A cached entry serves a request as long as it was fetched within this
+    granularity's TTL and holds at least as many candles as asked for
+    (returning the most recent `count` of them); otherwise it fetches fresh
+    and replaces the cache entry."""
+    key = (instrument, granularity)
+    ttl = CANDLE_CACHE_TTL_SECONDS.get(granularity, DEFAULT_CANDLE_CACHE_TTL_SECONDS)
+    now = time.monotonic()
+    with _candle_cache_lock:
+        cached = _candle_cache.get(key)
+        if cached and cached["count"] >= count and (now - cached["fetched_monotonic"]) < ttl:
+            return cached["candles"][-count:]
+    candles = fetch_candles(instrument, granularity, count)
+    with _candle_cache_lock:
+        _candle_cache[key] = {"fetched_monotonic": now, "count": count, "candles": candles}
+    return candles
+
+
+def _candle_time_epoch(candle):
+    # OANDA candle "time" is RFC3339 UTC, e.g. "2026-08-29T12:00:00.000000000Z".
+    # Python's fromisoformat doesn't accept nanosecond precision or a bare
+    # "Z" suffix, so trim to microseconds and normalize the offset first.
+    t = candle["time"]
+    if t.endswith("Z"):
+        t = t[:-1] + "+00:00"
+    if "." in t:
+        head, rest = t.split(".", 1)
+        frac, offset = rest[:-6], rest[-6:]
+        t = f"{head}.{frac[:6].ljust(6, '0')}{offset}"
+    return datetime.fromisoformat(t).timestamp()
+
+
+# ── Supply/demand zone detection — port of src/lib/supplyDemand.ts ─────────
+
+def _sd_is_bullish(c): return c["close"] > c["open"]
+def _sd_is_bearish(c): return c["close"] < c["open"]
+def _sd_body(c): return abs(c["close"] - c["open"])
+def _sd_range(c): return c["high"] - c["low"]
+def _sd_body_pct(c):
+    r = _sd_range(c)
+    return 0.0 if r == 0 else _sd_body(c) / r
+def _sd_is_indecision(c): return _sd_body_pct(c) < 0.35
+
+
+def _sd_median_body(candles, end_idx_exclusive, lookback=20):
+    start = max(0, end_idx_exclusive - lookback)
+    bodies = sorted(_sd_body(c) for c in candles[start:end_idx_exclusive])
+    if not bodies:
+        return 0.0
+    mid = len(bodies) // 2
+    if len(bodies) % 2:
+        return bodies[mid]
+    return (bodies[mid - 1] + bodies[mid]) / 2
+
+
+def _sd_find_pivots(candles, lookback=2):
+    n = len(candles)
+    pivot_highs, pivot_lows = [], []
+    for i in range(lookback, n - lookback):
+        is_high, is_low = True, True
+        for k in range(i - lookback, i + lookback + 1):
+            if k == i:
+                continue
+            if candles[k]["high"] >= candles[i]["high"]:
+                is_high = False
+            if candles[k]["low"] <= candles[i]["low"]:
+                is_low = False
+        if is_high:
+            pivot_highs.append(i)
+        if is_low:
+            pivot_lows.append(i)
+    return pivot_highs, pivot_lows
+
+
+def compute_supply_demand_zones(candles):
+    """Chronological (oldest -> newest) candles in, zone dicts out. Direct
+    port of computeSupplyDemandZones in src/lib/supplyDemand.ts — keep the
+    two in sync."""
+    n = len(candles)
+    if n < 10:
+        return []
+
+    pivot_highs, pivot_lows = _sd_find_pivots(candles, 2)
+
+    def nearest_prior_pivot_high(idx):
+        best = None
+        for p in pivot_highs:
+            if p < idx:
+                best = p
+        return best
+
+    def nearest_prior_pivot_low(idx):
+        best = None
+        for p in pivot_lows:
+            if p < idx:
+                best = p
+        return best
+
+    raw = []
+
+    for i in range(1, n - 1):
+        A, C = candles[i - 1], candles[i + 1]
+
+        # Bullish FVG -> demand candidate
+        if A["high"] < C["low"]:
+            origin_idx = i - 1
+            while origin_idx > 0 and _sd_is_bullish(candles[origin_idx]) and not _sd_is_indecision(candles[origin_idx]):
+                origin_idx -= 1
+            origin = candles[origin_idx]
+            nxt = candles[origin_idx + 1]
+            zone_low, zone_high = min(origin["low"], nxt["low"]), origin["high"]
+            dep_end = i + 1
+            dep_candles = candles[origin_idx + 1:dep_end + 1]
+            med_body = _sd_median_body(candles, origin_idx, 20)
+            max_dep_body = max(_sd_body(c) for c in dep_candles)
+            displacement_ok = med_body > 0 and max_dep_body >= 1.5 * med_body
+            pivot_idx = nearest_prior_pivot_high(origin_idx)
+            pivot_high = candles[pivot_idx]["high"] if pivot_idx is not None else None
+            max_dep_close = max(c["close"] for c in dep_candles)
+            structure_break = pivot_high is not None and max_dep_close > pivot_high
+
+            tap_index = None
+            for t in range(dep_end + 1, n):
+                if candles[t]["low"] <= zone_high and candles[t]["high"] >= zone_low:
+                    tap_index = t
+                    break
+
+            if displacement_ok and structure_break:
+                raw.append({
+                    "type": "demand", "origin_index": origin_idx,
+                    "origin_time_epoch": _candle_time_epoch(origin),
+                    "zone_low": zone_low, "zone_high": zone_high,
+                    "tap_index": tap_index, "fresh": tap_index is None,
+                })
+
+        # Bearish FVG -> supply candidate
+        if A["low"] > C["high"]:
+            origin_idx = i - 1
+            while origin_idx > 0 and _sd_is_bearish(candles[origin_idx]) and not _sd_is_indecision(candles[origin_idx]):
+                origin_idx -= 1
+            origin = candles[origin_idx]
+            nxt = candles[origin_idx + 1]
+            zone_low, zone_high = origin["low"], max(origin["high"], nxt["high"])
+            dep_end = i + 1
+            dep_candles = candles[origin_idx + 1:dep_end + 1]
+            med_body = _sd_median_body(candles, origin_idx, 20)
+            max_dep_body = max(_sd_body(c) for c in dep_candles)
+            displacement_ok = med_body > 0 and max_dep_body >= 1.5 * med_body
+            pivot_idx = nearest_prior_pivot_low(origin_idx)
+            pivot_low = candles[pivot_idx]["low"] if pivot_idx is not None else None
+            min_dep_close = min(c["close"] for c in dep_candles)
+            structure_break = pivot_low is not None and min_dep_close < pivot_low
+
+            tap_index = None
+            for t in range(dep_end + 1, n):
+                if candles[t]["low"] <= zone_high and candles[t]["high"] >= zone_low:
+                    tap_index = t
+                    break
+
+            if displacement_ok and structure_break:
+                raw.append({
+                    "type": "supply", "origin_index": origin_idx,
+                    "origin_time_epoch": _candle_time_epoch(origin),
+                    "zone_low": zone_low, "zone_high": zone_high,
+                    "tap_index": tap_index, "fresh": tap_index is None,
+                })
+
+    seen = {}
+    for z in raw:
+        key = (z["type"], z["origin_index"])
+        if key not in seen:
+            seen[key] = z
+    return sorted(seen.values(), key=lambda z: z["origin_index"])
+
+
+def candle_touches_zone(low, high, time_epoch, zone):
+    """Port of candleTouchesZone in AnalyticsV3.tsx: the candle's high/low
+    range overlaps the zone's price band, and the zone must have already
+    originated by that candle's time."""
+    return time_epoch >= zone["origin_time_epoch"] and low <= zone["zone_high"] and high >= zone["zone_low"]
+
+
+def select_active_zones(zones, zone_type, zone_candles, current_price=None, show_tapped_zone=True):
+    """Port of the zone-relevance logic in AnalyticsV3.tsx's zoneBoxesRef
+    effect: a zone only counts as "in play" while it's still fresh (never
+    tapped) AND among the 4 closest-to-price fresh zones of this type, or —
+    for at most one zone — the single most-recently-tapped zone of this
+    type, and only until a fully closed candle breaks all the way through
+    it. Without this, compute_supply_demand_zones' raw output (every zone
+    ever detected, tapped or not, regardless of how far from current price)
+    lets a reversal candle match against an ancient, long-invalidated or
+    long-irrelevant zone just because price happens to overlap its old
+    price band again — a false alert the chart itself would never show,
+    since it only ever renders the nearest fresh zones plus that one live
+    tapped zone. show_tapped_zone mirrors the chart's own toggle of the
+    same name (see load_reversal_settings) — off means tapped zones never
+    count here either, matching what's actually drawn."""
+    same_type = [z for z in zones if z["type"] == zone_type]
+    fresh = [z for z in same_type if z["fresh"]]
+    if current_price is not None:
+        fresh = sorted(fresh, key=lambda z: abs((z["zone_low"] + z["zone_high"]) / 2 - current_price))[:4]
+    tapped = [z for z in same_type if not z["fresh"] and z["tap_index"] is not None] if show_tapped_zone else []
+    active = list(fresh)
+    if tapped and zone_candles:
+        most_recent = max(tapped, key=lambda z: z["tap_index"])
+        last_closed_close = zone_candles[-1]["close"]
+        broken_through = (
+            last_closed_close < most_recent["zone_low"] if zone_type == "demand"
+            else last_closed_close > most_recent["zone_high"]
+        )
+        if not broken_through:
+            active.append(most_recent)
+    return active
+
+
+# ── Reversal candle detection — port of detectCandlePatterns in AnalyticsV3.tsx ──
+
+def _rc_btop(r): return max(r["open"], r["close"])
+def _rc_bbot(r): return min(r["open"], r["close"])
+def _rc_bmid(r): return (r["open"] + r["close"]) / 2
+def _rc_bull(r): return r["close"] >= r["open"]
+def _rc_bear(r): return r["close"] < r["open"]
+
+
+def _rc_is_doji_body(r):
+    b = abs(r["close"] - r["open"])
+    rng = r["high"] - r["low"]
+    return rng > 0 and b / rng < 0.10
+
+
+def _rc_is_small_body(r):
+    b = abs(r["close"] - r["open"])
+    rng = r["high"] - r["low"]
+    return rng > 0 and b / rng < 0.30
+
+
+def _rc_prior_trend_down(cs, end_idx, lookback):
+    start_idx = end_idx - lookback
+    if start_idx < 0 or end_idx < 0 or end_idx >= len(cs):
+        return False
+    return cs[end_idx]["close"] < cs[start_idx]["close"]
+
+
+def _rc_prior_trend_up(cs, end_idx, lookback):
+    start_idx = end_idx - lookback
+    if start_idx < 0 or end_idx < 0 or end_idx >= len(cs):
+        return False
+    return cs[end_idx]["close"] > cs[start_idx]["close"]
+
+
+def _rc_body_in_upper_third(r):
+    rng = r["high"] - r["low"]
+    if rng <= 0:
+        return False
+    return (_rc_bbot(r) - r["low"]) >= rng * 0.6
+
+
+def _rc_body_in_lower_third(r):
+    rng = r["high"] - r["low"]
+    if rng <= 0:
+        return False
+    return (r["high"] - _rc_btop(r)) >= rng * 0.6
+
+
+def detect_candle_patterns(candles):
+    """candles: chronological list of {open,high,low,close} dicts, at least
+    2 long, ending at the candle being tested. Returns a list of
+    {"name": str, "bias": "bullish"|"bearish", "tier": int} dicts, direct
+    port of detectCandlePatterns in AnalyticsV3.tsx (sorted by tier)."""
+    n = len(candles)
+    if n < 2:
+        return []
+    out = []
+    i0, i1, i2 = n - 1, n - 2, n - 3
+    c0, c1 = candles[i0], candles[i1]
+    c2 = candles[i2] if n >= 3 else None
+    c0_body = abs(c0["close"] - c0["open"])
+    c1_body = abs(c1["close"] - c1["open"])
+
+    bull_engulf = (_rc_bear(c1) and _rc_bull(c0)
+                   and c0["open"] < c1["close"] and c0["close"] > c1["open"]
+                   and c0_body > c1_body * 1.2)
+    if bull_engulf:
+        out.append({"name": "Bullish Engulfing", "bias": "bullish", "tier": 1})
+
+    bear_engulf = (_rc_bull(c1) and _rc_bear(c0)
+                   and c0["open"] > c1["close"] and c0["close"] < c1["open"]
+                   and c0_body > c1_body * 1.2)
+    if bear_engulf:
+        out.append({"name": "Bearish Engulfing", "bias": "bearish", "tier": 1})
+
+    if not bull_engulf and _rc_bear(c1) and _rc_bull(c0) and c0["low"] < c1["low"] and c0["close"] > c1["open"]:
+        out.append({"name": "Bullish Engulfing Variant", "bias": "bullish", "tier": 1})
+
+    if not bear_engulf and _rc_bull(c1) and _rc_bear(c0) and c0["high"] > c1["high"] and c0["close"] < c1["open"]:
+        out.append({"name": "Bearish Engulfing Variant", "bias": "bearish", "tier": 1})
+
+    if _rc_bear(c1) and _rc_bull(c0) and c0["open"] < c1["close"] and c0["close"] > _rc_bmid(c1) and c0["close"] < _rc_btop(c1):
+        out.append({"name": "Piercing Line", "bias": "bullish", "tier": 1})
+
+    if _rc_bull(c1) and _rc_bear(c0) and c0["open"] > c1["close"] and c0["close"] < _rc_bmid(c1) and c0["close"] > _rc_bbot(c1):
+        out.append({"name": "Dark Cloud Cover", "bias": "bearish", "tier": 1})
+
+    if c2 is not None:
+        c2_body = abs(c2["close"] - c2["open"])
+        c0_strong = c0_body >= c2_body * 0.5
+
+        if (_rc_bear(c2) and _rc_is_small_body(c1) and _rc_bull(c0) and c0_strong
+                and c1["open"] < c2["close"] and c0["open"] > c1["close"] and c0["close"] > _rc_bmid(c2)):
+            out.append({"name": "Morning Star", "bias": "bullish", "tier": 1})
+
+        if (_rc_bear(c2) and _rc_is_doji_body(c1) and _rc_bull(c0) and c0_strong
+                and c1["open"] < c2["close"] and c0["open"] > c1["close"] and c0["close"] > _rc_bmid(c2)):
+            out.append({"name": "Doji Morning Star", "bias": "bullish", "tier": 1})
+
+        if (_rc_bull(c2) and _rc_is_small_body(c1) and _rc_bear(c0) and c0_strong
+                and c1["open"] > c2["close"] and c0["open"] < c1["close"] and c0["close"] < _rc_bmid(c2)):
+            out.append({"name": "Evening Star", "bias": "bearish", "tier": 1})
+
+        if (_rc_bull(c2) and _rc_is_doji_body(c1) and _rc_bear(c0) and c0_strong
+                and c1["open"] > c2["close"] and c0["open"] < c1["close"] and c0["close"] < _rc_bmid(c2)):
+            out.append({"name": "Doji Evening Star", "bias": "bearish", "tier": 1})
+
+    c0_uw = c0["high"] - _rc_btop(c0)
+    c0_lw = _rc_bbot(c0) - c0["low"]
+    trend_down_before_c0 = _rc_prior_trend_down(candles, i1, 3)
+    trend_up_before_c0 = _rc_prior_trend_up(candles, i1, 3)
+
+    if c0_body > 0 and c0_lw >= 2 * c0_body and c0_uw <= c0_body and _rc_body_in_upper_third(c0):
+        if trend_down_before_c0:
+            out.append({"name": "Hammer", "bias": "bullish", "tier": 2})
+        elif trend_up_before_c0:
+            out.append({"name": "Hanging Man", "bias": "bearish", "tier": 2})
+
+    c0_range = c0["high"] - c0["low"]
+    if c0_range > 0 and _rc_is_doji_body(c0) and (c0_uw / c0_range) <= 0.10 and (c0_lw / c0_range) >= 0.60 and trend_down_before_c0:
+        out.append({"name": "Dragonfly Doji", "bias": "bullish", "tier": 2})
+
+    if c0_body > 0 and c0_uw >= 2 * c0_body and c0_lw <= c0_body and _rc_body_in_lower_third(c0):
+        if trend_down_before_c0:
+            out.append({"name": "Inverted Hammer", "bias": "bullish", "tier": 2})
+        elif trend_up_before_c0:
+            out.append({"name": "Shooting Star", "bias": "bearish", "tier": 2})
+
+    tol = max(c0["high"] - c0["low"], c1["high"] - c1["low"]) * 0.08
+    prev_body = c1_body
+    trend_down_before_tw = _rc_prior_trend_down(candles, i2, 2)
+    trend_up_before_tw = _rc_prior_trend_up(candles, i2, 2)
+
+    if _rc_bear(c1) and _rc_bull(c0) and abs(c0["low"] - c1["low"]) <= tol and trend_down_before_tw:
+        out.append({"name": "Tweezers Bottom", "bias": "bullish", "tier": 3})
+
+    if _rc_bull(c1) and _rc_bear(c0) and abs(c0["high"] - c1["high"]) <= tol and trend_up_before_tw:
+        out.append({"name": "Tweezers Top", "bias": "bearish", "tier": 3})
+
+    if prev_body > 0 and c0_body < prev_body * 0.50 and _rc_btop(c0) < _rc_btop(c1) and _rc_bbot(c0) > _rc_bbot(c1):
+        if _rc_bear(c1):
+            if _rc_is_doji_body(c0):
+                out.append({"name": "Bullish Harami Cross", "bias": "bullish", "tier": 3})
+            else:
+                out.append({"name": "Bullish Harami", "bias": "bullish", "tier": 3})
+        if _rc_bull(c1):
+            if _rc_is_doji_body(c0):
+                out.append({"name": "Bearish Harami Cross", "bias": "bearish", "tier": 3})
+            else:
+                out.append({"name": "Bearish Harami", "bias": "bearish", "tier": 3})
+
+    return sorted(out, key=lambda p: p["tier"])
+
+
+# ── Alert evaluation ────────────────────────────────────────────────────────
+
+def evaluate_sd_reversal_alerts():
+    # Snapshot read, same rationale as evaluate_rsi_and_macd_alerts: building
+    # the candidate list and fetching candles across several instrument/tier
+    # pairs can take a few seconds, and holding _io_lock for all of it would
+    # stall the tick-stream thread's price alerts for just as long.
+    snapshot = load_alerts()
+    sd_alerts = [a for a in snapshot if is_active_untriggered(a) and a.get("direction") == "sd_reversal" and a.get("sdReversalConfig")]
+    if not sd_alerts:
+        return
+
+    reversal_pattern_names, show_tapped_zone = load_reversal_settings()
+
+    needed = set()
+    for a in sd_alerts:
+        tier = a["sdReversalConfig"]["tier"]
+        if tier in SD_REVERSAL_TIERS:
+            needed.add((a["instrument"], tier))
+
+    # (instrument, tier) -> (reversal candles, zone candles), both complete-only
+    # and chronological. Zone candles get a large window (matching the
+    # chart's own up-to-1000-bar fetch) since the zone list must reflect the
+    # same history the chart would show; reversal candles only need enough
+    # for detect_candle_patterns' trailing window.
+    data_by_key = {}
+    for instrument, tier in needed:
+        reversal_gran = GRANULARITY.get(SD_REVERSAL_TIERS[tier][0])
+        zone_gran = GRANULARITY.get(SD_REVERSAL_TIERS[tier][1])
+        if not reversal_gran or not zone_gran:
+            continue
+        try:
+            reversal_candles = [c for c in fetch_candles_cached(instrument, reversal_gran, 50) if c["complete"]]
+            zone_candles = [c for c in fetch_candles_cached(instrument, zone_gran, 1000) if c["complete"]]
+            if len(reversal_candles) >= 5 and len(zone_candles) >= 10:
+                data_by_key[(instrument, tier)] = (reversal_candles, zone_candles)
+        except requests.exceptions.RequestException as exc:
+            print(f"S/D reversal candle fetch failed for {instrument} tier {tier}: {exc}")
+
+    fires_for = {}
+
+    for alert in sd_alerts:
+        config = alert["sdReversalConfig"]
+        tier = config["tier"]
+        side = config["side"]
+        data = data_by_key.get((alert["instrument"], tier))
+        if not data:
+            continue
+        reversal_candles, zone_candles = data
+        target = reversal_candles[-1]
+        target_epoch = _candle_time_epoch(target)
+
+        zones = compute_supply_demand_zones(zone_candles)
+        wanted_zone_type = "demand" if side == "bullish" else "supply"
+        matching_zones = select_active_zones(zones, wanted_zone_type, zone_candles,
+                                              current_price=target["close"], show_tapped_zone=show_tapped_zone)
+        if not matching_zones:
+            continue
+
+        reversal_gran = GRANULARITY.get(SD_REVERSAL_TIERS[tier][0])
+        closed_at_epoch = target_epoch + GRANULARITY_SECONDS.get(reversal_gran, 0)
+        closed_at_utc = datetime.fromtimestamp(closed_at_epoch, tz=timezone.utc).isoformat()
+        # The latest closed reversal candle must have closed AFTER this alert
+        # was created — otherwise a brand-new alert immediately "fires" on
+        # whatever reversal-in-zone already happened before it existed (e.g.
+        # market closed over a weekend, so the latest closed candle is still
+        # Friday's, from before the alert was ever made). See
+        # alert_created_epoch's docstring for why this check exists.
+        created_epoch = alert_created_epoch(alert)
+        if created_epoch is not None and target_epoch <= created_epoch:
+            continue
+
+        window = reversal_candles[max(0, len(reversal_candles) - 5):]
+        patterns = [p for p in detect_candle_patterns(window)
+                    if p["name"] in reversal_pattern_names and p["bias"] == side]
+        if not patterns:
+            continue
+
+        qualifying_zone = next(
+            (z for z in matching_zones if candle_touches_zone(target["low"], target["high"], target_epoch, z)),
+            None,
+        )
+        if qualifying_zone is None:
+            continue
+
+        reversal_tf, zone_tf = SD_REVERSAL_TIERS[tier]
+        side_label = "Bullish" if side == "bullish" else "Bearish"
+        zone_label = "Demand" if side == "bullish" else "Supply"
+        closed_at_et = _format_et(closed_at_utc)
+        message = (
+            f'🚨 {alert["name"]}\n'
+            f'{alert["instrument"].replace("_", "/")} · {side_label} {reversal_tf} reversal in {zone_tf} {zone_label} zone\n'
+            f'Pattern: {patterns[0]["name"]}\n'
+            f'Zone: {qualifying_zone["zone_low"]:.5f}–{qualifying_zone["zone_high"]:.5f}\n'
+            f'Reversal candle closed: {closed_at_et}'
+        )
+        fires_for[alert["id"]] = (target["close"], message, closed_at_utc)
+
+    if not fires_for:
+        return
+
+    with _io_lock:
+        alerts = load_alerts()
+        updated = False
+        for alert in alerts:
+            hit = fires_for.get(alert["id"])
+            if hit is None or not is_active_untriggered(alert):
+                continue
+            hit_price, message, closed_at_utc = hit
+            alert["status"] = "triggered"
+            alert["triggered_at_utc"] = utc_now()
+            alert["last_hit_price"] = round(hit_price, 5)
+            alert["sd_reversal_closed_at_utc"] = closed_at_utc
+            if get_notification_setting(alert, "telegram"):
+                send_telegram(message)
+            log_triggered_alert(alert, alert["instrument"], hit_price,
+                                 extra={"sd_reversal_closed_at_utc": closed_at_utc})
+            print(f'Alert triggered and logged: {alert["name"]}')
+            updated = True
+        if updated:
+            save_alerts(alerts)
+
+
+def run_sd_reversal_supervisor():
+    print("Supply/Demand Reversal alert evaluator started (polling every 60s)")
+    while True:
+        try:
+            evaluate_sd_reversal_alerts()
+        except Exception as exc:  # keep the loop alive across any single bad cycle
+            print(f"S/D reversal evaluation error: {exc}")
+        time.sleep(SD_REVERSAL_POLL_SECONDS)
+
+
 def main():
     account_id = get_account_id()
     threading.Thread(target=run_rsi_macd_supervisor, daemon=True).start()
+    threading.Thread(target=run_sd_reversal_supervisor, daemon=True).start()
     run_stream_supervisor(account_id)
 
 
-main()
+if __name__ == "__main__":
+    main()

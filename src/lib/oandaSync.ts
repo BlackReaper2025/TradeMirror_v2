@@ -17,7 +17,7 @@ import { trades, executions, tradeIdeas } from "../db/schema";
 import { getAccountProfile, recalculateDailyStats, updateAccountBalance } from "../db/queries";
 import { tradeEvents } from "./tradeEvents";
 import { looksLikeStopOut, recordStopOutCooldown } from "./riskEngine";
-import { utcMsToZonedWallTimeStr } from "./timezone";
+import { utcMsToZonedWallTimeStr, STORAGE_ZONE } from "./timezone";
 
 interface OandaOrderSummary { price?: string; distance?: string; }
 interface OandaTrade {
@@ -49,12 +49,11 @@ function toNum(v: string | number | null | undefined): number | null {
 }
 
 // The rest of the app stores trades.openedAt/closedAt as NAIVE wall-clock
-// strings in this zone (see src/lib/serverTime.ts's STORAGE_ZONE), not raw
-// UTC ISO strings — OANDA's own timestamps (e.g. closeTime) ARE genuine UTC
-// ISO, so they need converting the same way TradeLocker's epoch-ms timestamps
-// do (see tradelockerSync.ts for the fuller explanation of why this matters
-// for recalculateDailyStats's day-boundary comparison).
-const STORAGE_ZONE = "America/New_York";
+// strings in STORAGE_ZONE (imported above from ./timezone), not raw UTC ISO
+// strings — OANDA's own timestamps (e.g. closeTime) ARE genuine UTC ISO, so
+// they need converting the same way TradeLocker's epoch-ms timestamps do
+// (see tradelockerSync.ts for the fuller explanation of why this matters for
+// recalculateDailyStats's day-boundary comparison).
 
 function isoToStorageZone(iso: string | null | undefined): string | null {
   if (!iso) return null;
@@ -125,7 +124,11 @@ export async function syncOandaAccount(accountId: string): Promise<OandaSyncResu
     const targetPrice = toNum(t.takeProfitOrder?.price);
 
     const existing = await db.select().from(executions)
-      .where(and(eq(executions.accountId, accountId), eq(executions.brokerPositionId, brokerPositionId)))
+      .where(and(
+        eq(executions.accountId, accountId),
+        eq(executions.broker, "oanda"),
+        eq(executions.brokerPositionId, brokerPositionId),
+      ))
       .limit(1);
 
     if (existing.length === 0) {

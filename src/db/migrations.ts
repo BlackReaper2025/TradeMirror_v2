@@ -129,6 +129,13 @@ const MIGRATIONS: string[] = [
   // leg info, P&L estimate debug), previously crammed into technical_notes
   // where the user puts their own trade commentary.
   `ALTER TABLE trades ADD COLUMN sync_notes TEXT`,
+  // v16 — the v12 idempotency index only covered (account_id,
+  // broker_position_id), with no broker column — so a TradeLocker position
+  // and an OANDA trade that happen to share the same broker-issued numeric
+  // id, on an account linked to both brokers, could collide undetected.
+  // Recreate it including the broker column that v13 added.
+  `DROP INDEX IF EXISTS idx_executions_account_broker_position`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS idx_executions_unique_position_per_broker ON executions(account_id, broker, broker_position_id)`,
 ];
 
 export async function runMigrations(): Promise<void> {

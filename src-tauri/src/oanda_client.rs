@@ -52,60 +52,15 @@ struct OandaMid {
 
 // ─── Fetch ────────────────────────────────────────────────────────────────────
 
+/// Daily-only convenience wrapper — identical to `fetch_raw_candles_tf(api_key,
+/// instrument, "D", count)`, kept as a thin alias so existing daily-only call
+/// sites don't need to spell out the granularity.
 pub fn fetch_raw_candles(
     api_key:    &str,
     instrument: &str,       // e.g. "EUR_USD"
     count:      u32,
 ) -> Result<Vec<RawCandle>, String> {
-    let url = format!(
-        "{}/instruments/{}/candles?granularity=D&count={}&price=M",
-        BASE_URL, instrument, count,
-    );
-
-    let response = client()
-        .get(&url)
-        .header("Authorization", format!("Bearer {}", api_key))
-        .header("Accept-Datetime-Format", "RFC3339")
-        .send()
-        .map_err(|e| format!("OANDA request failed: {}", e))?;
-
-    if !response.status().is_success() {
-        let status = response.status();
-        let body   = response.text().unwrap_or_default();
-        return Err(format!("OANDA error {}: {}", status, body));
-    }
-
-    let parsed: OandaResponse = response.json()
-        .map_err(|e| format!("OANDA parse error: {}", e))?;
-
-    let candles = parsed.candles
-        .into_iter()
-        .map(|c| {
-            // OANDA daily candles open at 17:00 ET = 21:00–22:00 UTC.
-            // The timestamp is therefore the *previous* calendar day in UTC.
-            // Advance by one day when hour >= 12 to get the correct forex business date.
-            let raw_date = c.time.get(..10).unwrap_or(&c.time);
-            let utc_hour: u32 = c.time.get(11..13)
-                .and_then(|s| s.parse().ok())
-                .unwrap_or(0);
-            let date = if utc_hour >= 12 {
-                advance_date(raw_date)
-            } else {
-                raw_date.to_string()
-            };
-            RawCandle {
-                date,
-                timestamp: c.time,
-                open:   parse_f64(&c.mid.o),
-                high:   parse_f64(&c.mid.h),
-                low:    parse_f64(&c.mid.l),
-                close:  parse_f64(&c.mid.c),
-                volume: c.volume as f64,
-            }
-        })
-        .collect();
-
-    Ok(candles)
+    fetch_raw_candles_tf(api_key, instrument, "D", count)
 }
 
 pub fn fetch_raw_candles_tf(

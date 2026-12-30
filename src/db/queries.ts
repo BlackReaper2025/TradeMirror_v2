@@ -972,14 +972,14 @@ export interface TradeImageDraftInput {
 // Attach a single image to a trade outside of the full TradeForm edit session
 // (e.g. a chart screenshot). Entry/Exit are single-slot — saving a new one
 // replaces whatever was there; Additional always appends.
-export async function addTradeImage(tradeId: string, kind: "entry" | "exit" | "additional", path: string): Promise<void> {
+export async function addTradeImage(tradeId: string, kind: "entry" | "exit" | "additional", path: string, description: string | null = null): Promise<void> {
   const db = getDb();
   if (kind !== "additional") {
     await db.delete(tradeImages).where(and(eq(tradeImages.tradeId, tradeId), eq(tradeImages.kind, kind)));
   }
   const sortOrder = (await getImagesByTradeId(tradeId)).length;
   await db.insert(tradeImages).values({
-    id: crypto.randomUUID(), tradeId, kind, path, description: null, sortOrder,
+    id: crypto.randomUUID(), tradeId, kind, path, description, sortOrder,
   });
 }
 

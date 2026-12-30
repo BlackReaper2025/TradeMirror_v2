@@ -68,6 +68,19 @@ TELEGRAM_CHAT_ID=your_telegram_chat_id
 
 - `above` = trigger when current mid price is greater than or equal to alert price
 - `below` = trigger when current mid price is less than or equal to alert price
+- `crosses` = trigger the moment price crosses alert price from either side
+- `rsi` = trigger on an RSI condition (`rsiConfig`: `condition` + `timeframes`)
+- `rsi_macd_cross` = trigger on an RSI-confirmed MACD histogram cross (`rsiMacdConfig`: `directionBias` + `timeframes`)
+- `sd_reversal` = trigger when a reversal candle closes on/inside a supply or
+  demand zone, at a fixed timeframe pairing. Config shape:
+  ```json
+  "sdReversalConfig": { "side": "bullish", "tier": 1 }
+  ```
+  `tier` selects the timeframe pairing (1 = 1H reversal / Daily zone,
+  2 = 15M reversal / 4H zone, 3 = 5M reversal / 1H zone — see
+  `SD_REVERSAL_TIERS` in `price_alert.py`). Zones are recomputed live from
+  candle history on every check, never cached, and the alert fires
+  regardless of whether the zone has already been tapped.
 
 ## Notification settings
 

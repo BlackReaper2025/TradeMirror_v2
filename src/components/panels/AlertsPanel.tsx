@@ -8,7 +8,7 @@ export interface Alert {
   id: string;
   name: string;
   instrument: string;
-  direction: "above" | "below" | "crosses" | "rsi_macd_cross" | "rsi";
+  direction: "above" | "below" | "crosses" | "rsi_macd_cross" | "rsi" | "sd_reversal";
   price: number;
   active: boolean;
   status: "watching" | "triggered" | "paused" | "deleted";
@@ -20,6 +20,10 @@ export interface Alert {
   created_at_utc: string;
   triggered_at_utc: string | null;
   last_hit_price: number | null;
+  // ISO close time of the reversal candle that qualified the alert — distinct
+  // from triggered_at_utc, which is when the engine's poll loop noticed it
+  // (can lag the actual candle close by up to the poll interval).
+  sd_reversal_closed_at_utc?: string | null;
   rsiMacdConfig?: {
     directionBias: "bullish" | "bearish" | "both";
     timeframes: string[];
@@ -27,6 +31,10 @@ export interface Alert {
   rsiConfig?: {
     condition: "cross_above_70" | "cross_below_30" | "hit_50";
     timeframes: string[];
+  };
+  sdReversalConfig?: {
+    side: "bullish" | "bearish";
+    tier: 1 | 2 | 3;
   };
 }
 
@@ -36,6 +44,17 @@ const DIRECTION_LABEL: Record<string, string> = {
   crosses: "crosses",
   rsi_macd_cross: "RSI×MACD",
   rsi: "RSI",
+  sd_reversal: "S/D Reversal",
+};
+
+// Fixed reversal-candle-TF / zone-TF pairing per tier — mirrors the same
+// three rows ported into TradeMirror_Alert_Test/price_alert.py's
+// SD_REVERSAL_TIERS so the UI's description of what an alert watches always
+// matches what the background engine actually evaluates.
+const SD_REVERSAL_TIERS: Record<1 | 2 | 3, { reversalTf: string; zoneTf: string; zoneTfLabel: string }> = {
+  1: { reversalTf: "1H",  zoneTf: "1D", zoneTfLabel: "Daily" },
+  2: { reversalTf: "15M", zoneTf: "4H", zoneTfLabel: "4H" },
+  3: { reversalTf: "5M",  zoneTf: "1H", zoneTfLabel: "1H" },
 };
 
 const RSI_CONDITION_LABEL: Record<string, string> = {
@@ -249,6 +268,64 @@ function SettingsPopup({ alert, anchorRef, onUpdate, onClose }: SettingsPopupPro
         </>
       )}
 
+      {/* Supply/Demand Reversal config */}
+      {alert.direction === "sd_reversal" && alert.sdReversalConfig && (
+        <>
+          <span style={{ fontSize: 9, fontWeight: 700, color: "var(--text-muted)", textTransform: "uppercase", letterSpacing: "0.08em" }}>
+            Side
+          </span>
+          <div style={{ display: "flex", gap: 4 }}>
+            {(["bullish", "bearish"] as const).map(s => {
+              const sel = alert.sdReversalConfig!.side === s;
+              const color = s === "bullish" ? "74,222,128" : "248,113,113";
+              return (
+                <button
+                  key={s}
+                  onClick={() => onUpdate(alert.id, { sdReversalConfig: { ...alert.sdReversalConfig!, side: s } })}
+                  style={{
+                    flex: 1, fontSize: 10, padding: "4px 0", borderRadius: 6, fontWeight: 600,
+                    cursor: "pointer", textTransform: "capitalize",
+                    background: sel ? `rgba(${color},0.18)` : "rgba(255,255,255,0.04)",
+                    border: `1px solid ${sel ? `rgba(${color},0.45)` : "var(--border-subtle)"}`,
+                    color: sel ? `rgb(${color})` : "var(--text-muted)",
+                  }}
+                >
+                  {s}
+                </button>
+              );
+            })}
+          </div>
+
+          <span style={{ fontSize: 9, fontWeight: 700, color: "var(--text-muted)", textTransform: "uppercase", letterSpacing: "0.08em" }}>
+            Timeframe pair
+          </span>
+          <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+            {([1, 2, 3] as const).map(t => {
+              const sel = alert.sdReversalConfig!.tier === t;
+              const info = SD_REVERSAL_TIERS[t];
+              const zoneKind = alert.sdReversalConfig!.side === "bullish" ? "Demand" : "Supply";
+              return (
+                <button
+                  key={t}
+                  onClick={() => onUpdate(alert.id, { sdReversalConfig: { ...alert.sdReversalConfig!, tier: t } })}
+                  style={{
+                    fontSize: 10, padding: "5px 8px", borderRadius: 6, fontWeight: 600, cursor: "pointer",
+                    background: sel ? "rgba(167,139,250,0.18)" : "rgba(255,255,255,0.04)",
+                    border: `1px solid ${sel ? "rgba(167,139,250,0.45)" : "var(--border-subtle)"}`,
+                    color: sel ? "#c4b5fd" : "var(--text-muted)",
+                    textAlign: "left",
+                  }}
+                >
+                  {info.reversalTf} reversal → {info.zoneTfLabel} {zoneKind}
+                </button>
+              );
+            })}
+          </div>
+
+          <div style={{ height: 1, background: "rgba(255,255,255,0.07)", margin: "0 -2px" }} />
+        </>
+      )}
+
       {/* Notifications */}
       <span style={{ fontSize: 9, fontWeight: 700, color: "var(--text-muted)", textTransform: "uppercase", letterSpacing: "0.08em" }}>
         Notifications
@@ -369,7 +446,7 @@ function DirectionPopup({ alert, anchorRef, onUpdate, onClose }: DirectionPopupP
         display: "flex", flexDirection: "column", gap: 4,
       }}
     >
-      {(["above", "below", "crosses", "rsi_macd_cross", "rsi"] as const).map(dir => (
+      {(["above", "below", "crosses", "rsi_macd_cross", "rsi", "sd_reversal"] as const).map(dir => (
         <label key={dir} style={{ display: "flex", alignItems: "center", gap: 6, cursor: "pointer", padding: "2px 0" }}>
           <input
             type="radio"
@@ -387,6 +464,11 @@ function DirectionPopup({ alert, anchorRef, onUpdate, onClose }: DirectionPopupP
                   direction: dir,
                   rsiConfig: alert.rsiConfig ?? { condition: "cross_above_70", timeframes: ["1D"] },
                 });
+              } else if (dir === "sd_reversal") {
+                onUpdate(alert.id, {
+                  direction: dir,
+                  sdReversalConfig: alert.sdReversalConfig ?? { side: "bullish", tier: 1 },
+                });
               } else {
                 onUpdate(alert.id, { direction: dir });
               }
@@ -395,7 +477,7 @@ function DirectionPopup({ alert, anchorRef, onUpdate, onClose }: DirectionPopupP
             style={{ accentColor: "#a78bfa", width: 10, height: 10, cursor: "pointer" }}
           />
           <span style={{ fontSize: 10, color: alert.direction === dir ? "#c4b5fd" : "var(--text-muted)", fontWeight: alert.direction === dir ? 600 : 400 }}>
-            {dir === "rsi_macd_cross" ? "RSI/MACD Cross" : dir === "rsi" ? "RSI" : dir}
+            {dir === "rsi_macd_cross" ? "RSI/MACD Cross" : dir === "rsi" ? "RSI" : dir === "sd_reversal" ? "Supply/Demand Reversal" : dir}
           </span>
         </label>
       ))}
@@ -500,6 +582,12 @@ export function AlertsPanel({ instrument, alerts, onUpdate, onSave, dirtyAlertId
                 <span style={{ fontSize: 10, color: "var(--text-muted)", flexShrink: 0 }}>
                   {alert.rsiConfig ? RSI_CONDITION_LABEL[alert.rsiConfig.condition] : "configure →"}
                 </span>
+              ) : alert.direction === "sd_reversal" ? (
+                <span style={{ fontSize: 10, color: "var(--text-muted)", flexShrink: 0, textTransform: "capitalize" }}>
+                  {alert.sdReversalConfig
+                    ? `${alert.sdReversalConfig.side} · ${SD_REVERSAL_TIERS[alert.sdReversalConfig.tier].reversalTf}→${SD_REVERSAL_TIERS[alert.sdReversalConfig.tier].zoneTfLabel}`
+                    : "configure →"}
+                </span>
               ) : (
                 <input
                   type="text"
@@ -574,7 +662,14 @@ export function AlertsPanel({ instrument, alerts, onUpdate, onSave, dirtyAlertId
               </button>
 
               {/* Status */}
-              <span style={{ fontSize: 10, fontWeight: 600, color: STATUS_COLORS[alert.status], flexShrink: 0, minWidth: 52, textAlign: "center" }}>
+              <span
+                title={
+                  alert.direction === "sd_reversal" && alert.sd_reversal_closed_at_utc
+                    ? `Reversal candle closed ${new Date(alert.sd_reversal_closed_at_utc).toLocaleString("en-US", { timeZone: "America/New_York", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })} ET`
+                    : undefined
+                }
+                style={{ fontSize: 10, fontWeight: 600, color: STATUS_COLORS[alert.status], flexShrink: 0, minWidth: 52, textAlign: "center" }}
+              >
                 {alert.status}
               </span>
             </div>

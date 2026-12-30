@@ -3,6 +3,14 @@
 // tradeFormat.ts (storage zone → user's configured display zone), so the
 // DST-aware offset math exists in exactly one place.
 
+/** The single canonical zone every trade timestamp is stored in (naive
+ * wall-clock, never UTC, never a broker's own server zone, never the
+ * device's local zone). Was independently redeclared as a private const in
+ * serverTime.ts, tradeFormat.ts, oandaSync.ts, and tradelockerSync.ts —
+ * centralized here alongside the zone-math helpers so there's one place to
+ * change if it ever needs to. */
+export const STORAGE_ZONE = "America/New_York";
+
 export function offsetMsAt(utcMs: number, timeZone: string): number {
   const dtf = new Intl.DateTimeFormat("en-US", {
     timeZone, hourCycle: "h23",

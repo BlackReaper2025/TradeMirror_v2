@@ -31,3 +31,6 @@ quick-xml = "0.37"
 base64 = "0.22"
 keyring = { version = "3", features = ["windows-native"] }
 
+[target.'cfg(windows)'.dependencies]
+win32job = "2"
+

@@ -3,11 +3,9 @@
 // timestamps straight off a broker/prop-firm CSV/report, in that server's own
 // clock, rather than requiring manual conversion first.
 
-import { zonedWallTimeToUtcMs, utcMsToZonedWallTimeStr } from "./timezone";
+import { zonedWallTimeToUtcMs, utcMsToZonedWallTimeStr, STORAGE_ZONE } from "./timezone";
 import { getPropFirmServerZone, type PropFirm } from "./preferences";
 import { getAccountProfile } from "../db/queries";
-
-const STORAGE_ZONE = "America/New_York"; // canonical zone TradeMirror stores trade timestamps in
 
 // Resolves the IANA server zone for one account. account_profiles.serverTimezone
 // (set per-account in Settings) takes priority; falls back to the legacy

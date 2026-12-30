@@ -40,7 +40,10 @@ function medianBody(candles: RawCandleTf[], endIdxExclusive: number, lookback = 
   return bodies.length % 2 ? bodies[mid] : (bodies[mid - 1] + bodies[mid]) / 2;
 }
 
-export function findPivots(candles: RawCandleTf[], lookback = 2) {
+// Only reads high/low, so any candle-shaped array (RawCandleTf, or a
+// lighter-weight row type like Market Structure's MsRow) can reuse this
+// without needing to carry fields it doesn't have.
+export function findPivots(candles: { high: number; low: number }[], lookback = 2) {
   const n = candles.length;
   const pivotHighs: number[] = [];
   const pivotLows: number[] = [];

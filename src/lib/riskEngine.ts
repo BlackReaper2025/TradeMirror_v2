@@ -53,6 +53,13 @@ export async function checkCooldown(): Promise<CooldownCheck> {
   return { ok: rows.length === 0, activeUntil: rows[0]?.cooldownUntil ?? null };
 }
 
+// stopPrice and exitPrice are independently parsed from broker strings (see
+// tradelockerSync.ts/oandaSync.ts), so an exact-at-the-stop fill can land a
+// hair on the "wrong" side of a strict inequality due to floating-point
+// representation error alone. This tolerance is sized to absorb only that
+// noise, not to treat a genuinely different price as a stop-out.
+const STOP_OUT_EPSILON_RELATIVE = 1e-9;
+
 /** Returns true if this close looks like a stop-out, given the trade's own stop level. */
 export function looksLikeStopOut(
   side: "long" | "short",
@@ -60,7 +67,8 @@ export function looksLikeStopOut(
   exitPrice: number | null | undefined
 ): boolean {
   if (stopPrice == null || exitPrice == null) return false;
-  return side === "long" ? exitPrice <= stopPrice : exitPrice >= stopPrice;
+  const tolerance = Math.abs(stopPrice) * STOP_OUT_EPSILON_RELATIVE;
+  return side === "long" ? exitPrice <= stopPrice + tolerance : exitPrice >= stopPrice - tolerance;
 }
 
 export async function recordStopOutCooldown(params: {

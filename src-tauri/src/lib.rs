@@ -154,6 +154,13 @@ fn send_telegram_message(text: String) -> Result<(), String> {
 /// killed on app exit instead of orphaned.
 struct AlertEngineHandle(std::sync::Arc<std::sync::Mutex<Option<std::process::Child>>>);
 
+/// Set once ExitRequested fires, so the supervisor's restart loop knows to
+/// stop instead of racing app shutdown to spawn a fresh price_alert.py —
+/// without this, killing the current child during shutdown looks identical
+/// to a crash to the supervisor, which would otherwise spawn a replacement
+/// that can briefly run concurrently with a not-yet-fully-torn-down app.
+struct AlertEngineShutdown(std::sync::Arc<std::sync::atomic::AtomicBool>);
+
 fn alert_engine_dir() -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("..")
@@ -178,24 +185,66 @@ fn spawn_alert_engine_process(dir: &std::path::Path, log_path: &std::path::Path)
     cmd.spawn()
 }
 
+/// Creates a Windows Job Object with JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE so the
+/// alert-engine child is reaped automatically however trademirror.exe exits —
+/// clean shutdown, crash, or force-kill. The OS closes our handle to the job
+/// (there's no other) whenever this process ends, and that close is what
+/// triggers the kill; without it, an exit that skips the ExitRequested
+/// handler orphans price_alert.py to run unsupervised indefinitely, which is
+/// exactly what let two instances race on ~/.trademirror/alerts.json and the
+/// OANDA stream token.
+#[cfg(windows)]
+fn create_alert_engine_job() -> Option<win32job::Job> {
+    let mut info = win32job::ExtendedLimitInfo::new();
+    info.limit_kill_on_job_close();
+    match win32job::Job::create_with_limit_info(&info) {
+        Ok(job) => Some(job),
+        Err(e) => {
+            eprintln!("[alert-engine] failed to create job object (child won't be auto-killed on crash): {}", e);
+            None
+        }
+    }
+}
+
 /// Runs for the lifetime of the app on its own thread: spawns the alert
 /// engine, waits for it to exit (crash, killed, whatever), and restarts it
 /// after a short backoff. `handle` always holds the currently-running
 /// child (or None while restarting) so app shutdown can kill it.
-fn run_alert_engine_supervisor(handle: std::sync::Arc<std::sync::Mutex<Option<std::process::Child>>>) {
+fn run_alert_engine_supervisor(
+    handle: std::sync::Arc<std::sync::Mutex<Option<std::process::Child>>>,
+    shutdown: std::sync::Arc<std::sync::atomic::AtomicBool>,
+) {
+    use std::sync::atomic::Ordering;
     let dir = alert_engine_dir();
     let log_path = std::path::Path::new(&home_dir()).join(".trademirror").join("alert_engine.log");
 
-    loop {
+    // Created once and kept alive for the life of this thread (i.e. the app).
+    // Dropping it early would kill the child immediately; never exiting this
+    // function is what makes "the app is gone" and "the job handle closed"
+    // the same event.
+    #[cfg(windows)]
+    let job = create_alert_engine_job();
+
+    while !shutdown.load(Ordering::SeqCst) {
         match spawn_alert_engine_process(&dir, &log_path) {
             Ok(child) => {
                 println!("[alert-engine] started (pid {})", child.id());
+
+                #[cfg(windows)]
+                if let Some(ref j) = job {
+                    use std::os::windows::io::AsRawHandle;
+                    if let Err(e) = j.assign_process(child.as_raw_handle() as isize) {
+                        eprintln!("[alert-engine] failed to assign child to job object: {}", e);
+                    }
+                }
+
                 *handle.lock().unwrap() = Some(child);
 
                 // Poll rather than block on Child::wait() so app shutdown can
                 // still take the lock and kill this child at any moment.
                 loop {
                     std::thread::sleep(std::time::Duration::from_millis(500));
+                    if shutdown.load(Ordering::SeqCst) { break; }
                     let mut guard = handle.lock().unwrap();
                     let exited = match guard.as_mut() {
                         Some(c) => matches!(c.try_wait(), Ok(Some(_)) | Err(_)),
@@ -210,6 +259,9 @@ fn run_alert_engine_supervisor(handle: std::sync::Arc<std::sync::Mutex<Option<st
                 eprintln!("[alert-engine] failed to start: {}", e);
             }
         }
+        // Checked again before the restart backoff so a shutdown that lands
+        // while the child was exiting doesn't still spawn one more instance.
+        if shutdown.load(Ordering::SeqCst) { break; }
         std::thread::sleep(std::time::Duration::from_secs(5));
     }
 }
@@ -866,9 +918,21 @@ fn get_synthesis(pair: String, tf: String) -> Result<scoring::Synthesis, String>
     };
 
     // 250 bars give all indicator series ample warm-up (incl. EMA200, ADX 2x period seed).
-    let candles_d  = fetch("D",  250)?;
-    let candles_h4 = fetch("H4", 250)?;
-    let candles_h1 = fetch("H1", 250)?;
+    // The three granularities are independent OANDA requests — run them concurrently
+    // instead of paying three sequential network round-trips.
+    let (candles_d, candles_h4, candles_h1) = std::thread::scope(|scope| {
+        let d  = scope.spawn(|| fetch("D",  250));
+        let h4 = scope.spawn(|| fetch("H4", 250));
+        let h1 = scope.spawn(|| fetch("H1", 250));
+        (
+            d.join().unwrap_or_else(|_| Err("D candle fetch thread panicked".to_string())),
+            h4.join().unwrap_or_else(|_| Err("H4 candle fetch thread panicked".to_string())),
+            h1.join().unwrap_or_else(|_| Err("H1 candle fetch thread panicked".to_string())),
+        )
+    });
+    let candles_d = candles_d?;
+    let candles_h4 = candles_h4?;
+    let candles_h1 = candles_h1?;
 
     Ok(scoring::build_synthesis(
         primary_tf,
@@ -1059,6 +1123,12 @@ pub fn run() {
             sql: include_str!("../migrations/0009_treasury_auctions_closing_time.sql"),
             kind: MigrationKind::Up,
         },
+        Migration {
+            version: 10,
+            description: "purge_eurusd_daily_date_bug",
+            sql: include_str!("../migrations/0010_purge_eurusd_daily_date_bug.sql"),
+            kind: MigrationKind::Up,
+        },
     ];
 
     tauri::Builder::default()
@@ -1072,15 +1142,6 @@ pub fn run() {
         .setup(|app| {
             let db_path = app.path().app_data_dir()?.join("trademirror.db");
             let path_str = db_path.to_str().unwrap_or("").to_string();
-
-            // Clear all candles so they are re-synced with corrected dates.
-            // (Previous builds stored dates one day behind due to OANDA UTC offset bug.)
-            if let Ok(conn) = rusqlite::Connection::open(&path_str) {
-                let _ = conn.execute(
-                    "DELETE FROM candles_v3 WHERE symbol='EURUSD' AND timeframe='D'",
-                    [],
-                );
-            }
 
             // Background sync thread — syncs on startup then again every day at 22:10 UTC.
             let bg_path = path_str.clone();
@@ -1100,16 +1161,24 @@ pub fn run() {
             // its lifecycle: start it here, restart it if it ever exits, kill it
             // on app shutdown (see the ExitRequested handler below).
             let engine_handle = app.state::<AlertEngineHandle>().0.clone();
-            std::thread::spawn(move || run_alert_engine_supervisor(engine_handle));
+            let engine_shutdown = app.state::<AlertEngineShutdown>().0.clone();
+            std::thread::spawn(move || run_alert_engine_supervisor(engine_handle, engine_shutdown));
 
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![list_images, read_credentials_file, write_text_file, save_trade_screenshot, save_chart_screenshot, get_candles_v3, sync_oanda_candles_v3, send_test_notification, send_telegram_message, get_forex_news, get_economic_calendar, get_stored_economic_events, sync_treasury_auctions, get_stored_treasury_auctions, backfill_treasury_auctions, get_live_price, get_live_candles, get_live_candles_computed, get_synthesis, tradelocker_connect, tradelocker_disconnect, tradelocker_status, tradelocker_list_accounts, tradelocker_get_account_state, tradelocker_get_positions, tradelocker_get_orders, tradelocker_get_orders_history, tradelocker_get_instruments, tradelocker_get_instrument_details, oanda_list_accounts, oanda_get_account_summary, oanda_get_open_positions, oanda_get_open_trades, oanda_get_trades_history, oanda_get_pending_orders])
         .manage(AlertEngineHandle(std::sync::Arc::new(std::sync::Mutex::new(None))))
+        .manage(AlertEngineShutdown(std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false))))
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(|app_handle, event| {
             if let tauri::RunEvent::ExitRequested { .. } = event {
+                // Set the shutdown flag before killing the child so the
+                // supervisor thread sees "shutting down," not "crashed," and
+                // doesn't race the app's own teardown to spawn a replacement.
+                if let Some(shutdown) = app_handle.try_state::<AlertEngineShutdown>() {
+                    shutdown.0.store(true, std::sync::atomic::Ordering::SeqCst);
+                }
                 if let Some(state) = app_handle.try_state::<AlertEngineHandle>() {
                     if let Ok(mut guard) = state.0.lock() {
                         if let Some(child) = guard.as_mut() {

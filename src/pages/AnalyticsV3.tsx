@@ -34,7 +34,7 @@ import { sidebarEvents } from "../lib/sidebarEvents";
 import { playAlertSound } from "../lib/alertSound";
 import type { AlertSound } from "../lib/alertSound";
 import { AlertsPanel, type Alert } from "../components/panels/AlertsPanel";
-import { computeSupplyDemandZones, type SupplyDemandZone } from "../lib/supplyDemand";
+import { computeSupplyDemandZones, findPivots, type SupplyDemandZone } from "../lib/supplyDemand";
 import { computeAutoTrendlines, type TrendlineSegment } from "../lib/trendlines";
 import { decimalsForPair, formatPrice } from "../lib/priceFormat";
 import { utcMsToZonedWallTimeStr } from "../lib/timezone";
@@ -49,6 +49,11 @@ import type { IChartApi, UTCTimestamp } from "lightweight-charts";
 // which reads/writes the same two files under ~/.trademirror/.
 const alertsJsonPath = homeDir().then(h => join(h, ".trademirror", "alerts.json"));
 const economicCalendarCachePath = homeDir().then(h => join(h, ".trademirror", "economic_calendar_cache.json"));
+// Mirrors the Reversal indicator's pattern-group + tapped-zone settings out to
+// the Python S/D reversal alert engine, which otherwise has no way to see
+// this chart's localStorage-only preferences and would silently diverge from
+// what the user actually has configured (see reversalSettingsJsonPath effect).
+const reversalSettingsJsonPath = homeDir().then(h => join(h, ".trademirror", "reversal_settings.json"));
 
 // ─── V3 backend candle type (Rust snake_case serialization) ──────────────────
 interface RawCandleV3 {
@@ -133,6 +138,14 @@ interface AlertToast {
   price: number;
   subtitle?: string;
 }
+
+// Mirrors AlertsPanel.tsx's SD_REVERSAL_TIERS — kept as a small local copy
+// here rather than an import since it's only needed for toast text.
+const SD_REVERSAL_TIER_LABELS: Record<1 | 2 | 3, { reversalTf: string; zoneTfLabel: string }> = {
+  1: { reversalTf: "1H",  zoneTfLabel: "Daily" },
+  2: { reversalTf: "15M", zoneTfLabel: "4H" },
+  3: { reversalTf: "5M",  zoneTfLabel: "1H" },
+};
 
 interface NewsArticle {
   title: string;
@@ -4089,6 +4102,7 @@ function PriceHistoryChart({
   const [snapshotKind, setSnapshotKind] = useState<"entry" | "exit" | "additional">("entry");
   const [snapshotSaving, setSnapshotSaving] = useState(false);
   const [snapshotSaved, setSnapshotSaved] = useState(false);
+  const [snapshotDescription, setSnapshotDescription] = useState("");
 
   // Reversal candle settings — location filters (default off = show every
   // detected reversal candle, no location gating) and which pattern types
@@ -4143,6 +4157,21 @@ function PriceHistoryChart({
     });
   }, [reversalZoneFilter, reversalEightAmBoxFilter, reversalTrendlineFilter, reversalGannFilter, reversalFibFilter,
       reversalPatternGroups, showReversalLabels, reversalMaxCount]);
+  // Mirror the pattern-group + tapped-zone settings out to price_alert.py's
+  // S/D reversal alert engine (see reversalSettingsJsonPath) — otherwise the
+  // background engine has no way to see these localStorage-only preferences
+  // and silently diverges from what's actually configured on this chart.
+  useEffect(() => {
+    reversalSettingsJsonPath
+      .then(path => invoke("write_text_file", {
+        path,
+        content: JSON.stringify({
+          patternNames: [...expandReversalGroups(reversalPatternGroups)],
+          showTappedZone,
+        }, null, 2),
+      }))
+      .catch(console.error);
+  }, [reversalPatternGroups, showTappedZone]);
   // Label visibility doesn't change which candles are flagged as reversals
   // (unlike the filters above, which do and go through the heavier
   // applyData/setData path) — just push the flag onto the already-attached
@@ -5858,6 +5887,7 @@ function PriceHistoryChart({
     setSnapshotTradeId(null);
     setSnapshotKind("entry");
     setSnapshotDataUrl(null);
+    setSnapshotDescription("");
     setShowSnapshotPicker(true);
     const target = snapshotTargetRef?.current ?? captureRef.current;
     if (target) {
@@ -5884,7 +5914,7 @@ function PriceHistoryChart({
     try {
       const base64 = snapshotDataUrl.split(",")[1] ?? "";
       const savedPath = await invoke<string>("save_chart_screenshot", { dataBase64: base64, kind: snapshotKind });
-      await addTradeImage(snapshotTradeId, snapshotKind, savedPath);
+      await addTradeImage(snapshotTradeId, snapshotKind, savedPath, snapshotDescription.trim() || null);
       setSnapshotSaved(true);
       setTimeout(() => setShowSnapshotPicker(false), 1000);
     } catch (err) {
@@ -5892,7 +5922,7 @@ function PriceHistoryChart({
     } finally {
       setSnapshotSaving(false);
     }
-  }, [snapshotDataUrl, snapshotTradeId, snapshotKind]);
+  }, [snapshotDataUrl, snapshotTradeId, snapshotKind, snapshotDescription]);
 
   const [showSessionSettings, setShowSessionSettings] = useState(false);
   const [sessionSettingsPos, setSessionSettingsPos] = useState<{ top: number; left: number } | null>(null);
@@ -7031,6 +7061,23 @@ function PriceHistoryChart({
                   );
                 })}
               </div>
+
+              <div style={{ fontSize: 9, fontWeight: 700, textTransform: "uppercase",
+                letterSpacing: "0.08em", color: "var(--text-muted)", marginBottom: 6 }}>
+                Description:
+              </div>
+              <textarea
+                value={snapshotDescription}
+                onChange={e => setSnapshotDescription(e.target.value)}
+                placeholder="Optional note about this chart…"
+                rows={2}
+                style={{
+                  width: "100%", fontSize: 11, padding: "6px 8px", marginBottom: 12,
+                  background: "var(--bg-panel-alt)", border: "1px solid var(--border-medium)",
+                  borderRadius: 6, color: "var(--text-primary)", resize: "vertical",
+                  fontFamily: "inherit", boxSizing: "border-box",
+                }}
+              />
 
               <button
                 onClick={handleSaveSnapshot}
@@ -10758,17 +10805,15 @@ function computeMarketStructure(rows: MsRow[], N = MS_LOOKBACK): {
 } {
   if (rows.length < N * 2 + 1) return { swings: [], events: [], state: "Range" };
 
-  // 1. Fractal swing detection (strict).
-  const raw: { idx: number; type: "SH" | "SL"; price: number }[] = [];
-  for (let i = N; i < rows.length - N; i++) {
-    let sh = true, sl = true;
-    for (let k = 1; k <= N; k++) {
-      if (rows[i - k].high >= rows[i].high || rows[i + k].high >= rows[i].high) sh = false;
-      if (rows[i - k].low  <= rows[i].low  || rows[i + k].low  <= rows[i].low)  sl = false;
-    }
-    if (sh) raw.push({ idx: i, type: "SH", price: rows[i].high });
-    if (sl) raw.push({ idx: i, type: "SL", price: rows[i].low  });
-  }
+  // 1. Fractal swing detection (strict) — shared with the Supply/Demand
+  // engine's own pivot detection (src/lib/supplyDemand.ts's findPivots,
+  // already reused by trendlines.ts) rather than a fourth independent copy
+  // of the same "compare to neighbors" loop.
+  const { pivotHighs, pivotLows } = findPivots(rows, N);
+  const raw: { idx: number; type: "SH" | "SL"; price: number }[] = [
+    ...pivotHighs.map(idx => ({ idx, type: "SH" as const, price: rows[idx].high })),
+    ...pivotLows.map(idx => ({ idx, type: "SL" as const, price: rows[idx].low })),
+  ];
   raw.sort((a, b) => a.idx - b.idx);
 
   // 2. Classify each swing relative to the prior same-type swing, with ATR filter.
@@ -14009,10 +14054,29 @@ function getLiveCandles(pair: string, tf: string): Promise<RawCandleTf[]> {
 // the auto Trend Line and Pivot Points features only ever fetch once per
 // toggle/pair change (that distinction is intentional and predates this
 // hook — preserved exactly, not something to unify away).
+// Field-by-field comparison, not reference equality — a poll tick almost
+// always returns a freshly-deserialized array even when nothing actually
+// changed. Without this, every consumer memoizing off the `candles`
+// reference (e.g. computeSupplyDemandZones's useMemo) re-runs its full
+// computation on every poll regardless of whether the data moved at all —
+// O(n) here is far cheaper than the O(n^2) zone/pivot scan it avoids re-running.
+function rawCandlesEqual(a: RawCandleTf[], b: RawCandleTf[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i], y = b[i];
+    if (x.date !== y.date || x.timestamp !== y.timestamp || x.open !== y.open ||
+        x.high !== y.high || x.low !== y.low || x.close !== y.close || x.volume !== y.volume) {
+      return false;
+    }
+  }
+  return true;
+}
+
 function useLiveCandles(pair: string, tf: string, enabled: boolean, pollMs?: number): RawCandleTf[] {
   const [candles, setCandles] = useState<RawCandleTf[]>([]);
   useEffect(() => {
-    if (!enabled) { setCandles([]); return; }
+    if (!enabled) { setCandles(prev => prev.length === 0 ? prev : []); return; }
     // Switching pair/tf/enabled while a fetch is in flight must not let
     // that superseded fetch's late resolution overwrite the state a NEWER
     // effect run already set — without this, flipping EUR/USD -> GBP/USD
@@ -14020,8 +14084,8 @@ function useLiveCandles(pair: string, tf: string, enabled: boolean, pollMs?: num
     // if the EUR fetch happens to resolve after the GBP one.
     let cancelled = false;
     const load = () => getLiveCandles(pair, tf)
-      .then(c => { if (!cancelled) setCandles(c); })
-      .catch(() => { if (!cancelled) setCandles([]); });
+      .then(c => { if (!cancelled) setCandles(prev => rawCandlesEqual(prev, c) ? prev : c); })
+      .catch(() => { if (!cancelled) setCandles(prev => prev.length === 0 ? prev : []); });
     load();
     if (!pollMs) return () => { cancelled = true; };
     const id = setInterval(load, pollMs);
@@ -15022,7 +15086,7 @@ export function AnalyticsV3() {
   const [savedChartSelection] = useState(() => getLastChartSelection());
   const [selectedPair, setSelectedPair] = useState(() => pairSelectionEvents.consume() ?? savedChartSelection?.pair ?? "EUR/USD");
   const [aisRowCollapsed, setAisRowCollapsed] = useState(true);
-  const [belowChartCollapsed, setBelowChartCollapsed] = useState(false);
+  const [belowChartCollapsed, setBelowChartCollapsed] = useState(true);
   const [rightOfChartCollapsed, setRightOfChartCollapsed] = useState(false);
   // Quad View state declared here (rather than down by the rest of the Quad
   // View logic below) so the "effective collapsed" derivations right after
@@ -15263,6 +15327,12 @@ export function AnalyticsV3() {
                 instrument: a.instrument,
                 direction: a.direction,
                 price: a.price,
+                subtitle: a.direction === "sd_reversal" && a.sdReversalConfig
+                  ? `${a.instrument.replace("_", "/")} · ${a.sdReversalConfig.side === "bullish" ? "Bullish" : "Bearish"} ${SD_REVERSAL_TIER_LABELS[a.sdReversalConfig.tier].reversalTf} reversal in ${SD_REVERSAL_TIER_LABELS[a.sdReversalConfig.tier].zoneTfLabel} ${a.sdReversalConfig.side === "bullish" ? "Demand" : "Supply"} zone`
+                    + (a.sd_reversal_closed_at_utc
+                        ? ` · closed ${new Date(a.sd_reversal_closed_at_utc).toLocaleString("en-US", { timeZone: "America/New_York", hour: "numeric", minute: "2-digit" })} ET`
+                        : "")
+                  : undefined,
               });
             }
             seenStatuses.current[a.id] = a.status;

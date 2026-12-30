@@ -72,8 +72,7 @@ export function AccountSummaryPanel({
     gaugeFillLeftPct  = zeroPct - gaugeFillWidthPct;
   }
 
-  const gaugeColor     = isTodayPos ? "#22c55e" : "#ef4444";
-  const gaugeTextColor = isTodayPos ? "var(--accent-text)" : "#f87171"; // matches Today P&L value styling
+  const gaugeTextColor = isTodayPos ? "var(--accent-text)" : "#f87171"; // matches Today P&L value styling — bar fill uses this too
   const gaugeLabel = isTodayPos
     ? (dailyTarget   > 0 ? `${Math.min(100, (todayPnl / dailyTarget) * 100).toFixed(0)}% to target` : "—")
     : (dailyDrawdown > 0 ? `${Math.min(100, (Math.abs(todayPnl) / dailyDrawdown) * 100).toFixed(0)}% of drawdown` : "—");
@@ -201,7 +200,7 @@ export function AccountSummaryPanel({
             <div className="relative h-1.5 rounded-full" style={{ background: "var(--border-subtle)" }}>
               <div
                 className="absolute inset-y-0 rounded-full transition-all duration-500"
-                style={{ left: `${gaugeFillLeftPct}%`, width: `${gaugeFillWidthPct}%`, background: gaugeColor }}
+                style={{ left: `${gaugeFillLeftPct}%`, width: `${gaugeFillWidthPct}%`, background: gaugeTextColor }}
               />
               {/* Zero-P&L marker */}
               <div

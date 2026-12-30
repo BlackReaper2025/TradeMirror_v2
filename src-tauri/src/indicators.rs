@@ -289,8 +289,22 @@ pub fn compute(raw: Vec<RawCandle>, symbol: &str) -> Vec<CandleV3> {
     };
     let tenkan_v:  Vec<f64> = (0..highs.len()).map(|i| hl_mid(i,  9)).collect();
     let kijun_v:   Vec<f64> = (0..highs.len()).map(|i| hl_mid(i, 26)).collect();
-    let senkou_a_v: Vec<f64> = tenkan_v.iter().zip(&kijun_v).map(|(t, k)| (t + k) / 2.0).collect();
-    let senkou_b_v: Vec<f64> = (0..highs.len()).map(|i| hl_mid(i, 52)).collect();
+    let senkou_a_raw: Vec<f64> = tenkan_v.iter().zip(&kijun_v).map(|(t, k)| (t + k) / 2.0).collect();
+    let senkou_b_raw: Vec<f64> = (0..highs.len()).map(|i| hl_mid(i, 52)).collect();
+    // Standard Ichimoku plots Senkou Span A/B 26 bars AHEAD of the data they're
+    // computed from — the cloud overhead "at bar i" on a real chart is the
+    // senkou pair computed as of bar i-26, not bar i's own tenkan/kijun. Shift
+    // both series forward by 26 so every downstream consumer (price_above_cloud,
+    // the exposed senkou_a/senkou_b fields) sees the cloud that would actually
+    // be visible above that bar. Bars before the 26th clamp to the earliest
+    // computed value, same seeding convention as ema_series's warm-up backfill.
+    const ICHIMOKU_DISPLACEMENT: usize = 26;
+    let senkou_a_v: Vec<f64> = (0..highs.len())
+        .map(|i| senkou_a_raw[i.saturating_sub(ICHIMOKU_DISPLACEMENT)])
+        .collect();
+    let senkou_b_v: Vec<f64> = (0..highs.len())
+        .map(|i| senkou_b_raw[i.saturating_sub(ICHIMOKU_DISPLACEMENT)])
+        .collect();
 
     let pivot_v: Vec<(f64,f64,f64,f64,f64,f64,f64)> = (0..highs.len()).map(|i| {
         let (ph, pl, pc) = if i == 0 {
