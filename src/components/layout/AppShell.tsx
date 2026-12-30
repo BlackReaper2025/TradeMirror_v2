@@ -20,7 +20,7 @@ export function AppShell({ children }: AppShellProps) {
 
   return (
     <div
-      className="flex h-screen w-screen overflow-hidden"
+      className="tm-app-shell flex h-screen w-screen overflow-hidden"
       style={{ background: "var(--bg-base)", position: "relative" }}
     >
       <Sidebar
@@ -31,7 +31,7 @@ export function AppShell({ children }: AppShellProps) {
       />
 
       <main
-        className="flex-1 overflow-hidden flex flex-col min-w-0"
+        className="tm-app-main flex-1 overflow-hidden flex flex-col min-w-0"
         style={{ position: "relative", zIndex: 1 }}
       >
         {activePage !== "analytics-v3" && activePage !== "trade-log" && <RadialGlowBackground />}

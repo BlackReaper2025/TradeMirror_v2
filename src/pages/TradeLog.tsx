@@ -116,14 +116,14 @@ export function TradeLog() {
 
   return (
     <div
-      className="flex-1 flex flex-col overflow-hidden"
+      className="tm-trade-log flex-1 flex flex-col overflow-hidden"
       style={{ padding: "20px 24px 24px" }}
     >
       {/* ── Summary stat strip ──────────────────────────────────────────────── */}
       <div className="mb-5 shrink-0" style={{ position: "relative", borderRadius: "14px", clipPath: "inset(0 round 14px)" }}>
         <div style={{ position: "absolute", inset: 0, borderRadius: "14px", padding: "1.5px", pointerEvents: "none", zIndex: 1, background: "rgba(255,255,255,0.12)", WebkitMask: "linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)", WebkitMaskComposite: "xor", maskComposite: "exclude" } as React.CSSProperties} />
         <Panel padded={false} style={{ padding: "0", background: "radial-gradient(ellipse at top left, rgba(255,255,255,0.07) 0%, transparent 60%), rgba(8,12,18,0.55)", backdropFilter: "blur(10px)", WebkitBackdropFilter: "blur(10px)", border: "none", borderRadius: "14px" }}>
-          <div className="grid" style={{ gridTemplateColumns: "repeat(7, 1fr)" }}>
+          <div className="tm-trade-stats grid" style={{ gridTemplateColumns: "repeat(7, 1fr)" }}>
             <StatStrip label="Total Trades" value={String(trades.length)} />
             <StatStrip label="Win Rate" value={`${winRate}%`} sub={`${wins.length}W · ${losses.length}L`} accent />
             <StatStrip label="Total P&L" value={trades.length ? formatSignedDollar(totalPnl) : "—"} positive={totalPnl > 0} negative={totalPnl < 0} />

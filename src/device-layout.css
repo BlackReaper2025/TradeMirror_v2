@@ -1,0 +1,133 @@
+/* DESKTOP keeps the existing declarations and geometry. All layout tokens
+   below are opt-in for MACBOOK; viewport queries refine that profile only. */
+.tm-trade-scroll { display: contents; }
+.tm-trade-panel { overflow-y: auto; }
+.tm-chart-toolbar { overflow-x: auto; }
+
+html[data-device="MACBOOK"] {
+  --tm-sidebar-width: clamp(160px, 11vw, 200px);
+  --tm-page-padding: 10px 12px 12px;
+  --tm-panel-gap: 8px;
+  --tm-dashboard-rows: repeat(3, minmax(0, .78fr)) minmax(0, 1.3fr)
+    repeat(3, minmax(0, .48fr)) repeat(5, minmax(0, 1fr));
+  --tm-fatigue-offset: 0px;
+  --tm-fatigue-height: 100%;
+  --tm-chart-width: auto;
+  --tm-chart-shrink: 1;
+  --tm-chart-bottom-gap: 0px;
+  --tm-chart-height: clamp(260px, 46dvh, 550px);
+  --tm-chart-row-align: stretch;
+  --tm-quad-tracks: minmax(0, 1fr) minmax(0, 1fr);
+  --tm-toolbar-shrink: 1;
+  --tm-analytics-scroll-padding: 0px;
+  --tm-analytics-scroll-offset: 0px;
+  --tm-side-flex: 0 0 clamp(292px, 29%, 430px);
+  --tm-side-padding: 8px;
+  --tm-side-height: auto;
+  --tm-side-content-gap: 8px;
+  --tm-ohlc-gap: 8px;
+  --tm-news-tab-padding: 6px 7px;
+  --tm-trade-panel-padding: 0px;
+}
+
+html[data-device="MACBOOK"] .tm-app-shell { width: 100%; height: 100dvh; }
+html[data-device="MACBOOK"] .tm-app-main { min-height: 0; }
+html[data-device="MACBOOK"] .tm-sidebar-nav { min-height: 0; overflow-y: auto; }
+html[data-device="MACBOOK"] .tm-sidebar-bottom { max-height: 60%; overflow-y: auto; }
+
+/* Preserve all 12 dashboard columns and the existing panel placements.
+   Fractional row tracks allocate available height; only panels scroll. */
+html[data-device="MACBOOK"] .tm-dashboard { min-height: 0; min-width: 0; }
+html[data-device="MACBOOK"] .tm-dashboard-grid > div {
+  min-width: 0;
+  min-height: 0;
+}
+html[data-device="MACBOOK"] .tm-dashboard-card-container { container: dashboard-card / inline-size; }
+html[data-device="MACBOOK"] .tm-risk-body {
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+html[data-device="MACBOOK"] .tm-risk-body > * { flex-shrink: 0; min-width: 0; }
+html[data-device="MACBOOK"] .tm-risk-body input { min-width: 0; }
+html[data-device="MACBOOK"] .tm-account-summary,
+html[data-device="MACBOOK"] .tm-session-clock,
+html[data-device="MACBOOK"] .tm-fatigue-panel,
+html[data-device="MACBOOK"] .tm-dashboard-calendar { overflow-y: auto; overflow-x: hidden; }
+html[data-device="MACBOOK"] .tm-session-clock-wrap,
+html[data-device="MACBOOK"] .tm-session-clock { height: 100%; min-height: 0; }
+html[data-device="MACBOOK"] .tm-session-clock > div { flex-shrink: 0; }
+html[data-device="MACBOOK"] .tm-account-stats { flex-shrink: 0; min-height: min-content; }
+html[data-device="MACBOOK"] .tm-dashboard-calendar .tm-calendar-days { min-height: 210px; }
+
+@container dashboard-card (max-width: 330px) {
+  html[data-device="MACBOOK"] .tm-risk-body { padding-inline: 10px; gap: 6px; }
+  html[data-device="MACBOOK"] .tm-account-summary > div,
+  html[data-device="MACBOOK"] .tm-account-summary .tm-account-stats > div { padding-inline: 10px; }
+  html[data-device="MACBOOK"] .tm-account-summary .tm-account-stats > div { flex-wrap: wrap; }
+  html[data-device="MACBOOK"] .tm-dashboard-calendar { padding: 10px; }
+}
+
+/* Chart and trade side pane share the actual row width/height. Existing
+   ResizeObservers resize the chart canvas and no chart data is remounted. */
+html[data-device="MACBOOK"] .tm-analytics,
+html[data-device="MACBOOK"] .tm-analytics-content { min-width: 0; min-height: 0; }
+html[data-device="MACBOOK"] .tm-analytics-content { overflow-x: hidden; }
+html[data-device="MACBOOK"] .tm-chart-row { min-width: 0; }
+html[data-device="MACBOOK"] .tm-chart-column { flex-grow: 1; min-width: 0; }
+html[data-device="MACBOOK"] .tm-chart-toolbar {
+  flex-wrap: wrap;
+  overflow: visible;
+  gap: 4px;
+  align-content: flex-start;
+  min-width: 0;
+}
+html[data-device="MACBOOK"] .tm-chart-toolbar-group { flex-wrap: wrap; min-width: 0; max-width: 100%; }
+html[data-device="MACBOOK"] .tm-chart-primary-actions { align-self: center; }
+
+html[data-device="MACBOOK"] .tm-chart-side { display: flex; flex-direction: column; min-height: 0; }
+html[data-device="MACBOOK"] .tm-chart-side > :first-child { flex-shrink: 0; }
+html[data-device="MACBOOK"] .tm-chart-side-content { flex: 1; min-height: 0; min-width: 0; }
+html[data-device="MACBOOK"] .tm-chart-ohlc { flex-wrap: wrap; }
+html[data-device="MACBOOK"] .tm-news-tabs { flex-wrap: wrap; }
+html[data-device="MACBOOK"] .tm-quad-grid > div { min-height: 0; min-width: 0; }
+
+/* Only the existing planning action is relocated, not its handler or guard.
+   A scrollable body leaves the footer visible even with many copy targets. */
+html[data-device="MACBOOK"] .tm-trade-panel { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+html[data-device="MACBOOK"] .tm-trade-scroll {
+  display: block;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  overflow: auto;
+  padding: 8px 10px 4px;
+  overflow-wrap: anywhere;
+}
+html[data-device="MACBOOK"] .tm-trade-scroll input { min-width: 0; }
+html[data-device="MACBOOK"] .tm-trade-footer {
+  flex-shrink: 0;
+  padding: 7px 10px;
+  border-top: 1px solid var(--border-subtle);
+  background: var(--bg-panel);
+}
+html[data-device="MACBOOK"] .tm-trade-log,
+html[data-device="MACBOOK"] .tm-settings { min-width: 0; min-height: 0; }
+html[data-device="MACBOOK"] .tm-trade-log .tm-trade-stats > div { min-width: 0; padding-inline: 6px; }
+html[data-device="MACBOOK"] .tm-trade-log .tm-trade-stats { overflow-wrap: anywhere; }
+
+@media (max-aspect-ratio: 8/5), (max-width: 1500px) {
+  html[data-device="MACBOOK"] { --tm-panel-gap: 7px; --tm-side-flex: 0 0 clamp(280px, 30%, 390px); }
+}
+@media (max-height: 820px) {
+  html[data-device="MACBOOK"] {
+    --tm-page-padding: 7px 10px 8px;
+    --tm-panel-gap: 6px;
+    --tm-chart-height: clamp(220px, 44dvh, 400px);
+  }
+  html[data-device="MACBOOK"] .tm-chart-toolbar { gap: 2px; }
+  html[data-device="MACBOOK"] .tm-chart-drawing-rail { overflow-y: auto; }
+  html[data-device="MACBOOK"] .tm-chart-drawing-rail > * { flex-shrink: 0; }
+  html[data-device="MACBOOK"] .tm-trade-scroll { padding-block: 5px; }
+  html[data-device="MACBOOK"] .tm-trade-footer { padding-block: 5px; }
+}

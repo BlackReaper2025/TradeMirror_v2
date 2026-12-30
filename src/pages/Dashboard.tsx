@@ -85,10 +85,11 @@ export function Dashboard() {
 
   return (
     <div
-      className="flex-1 overflow-hidden"
-      style={{ padding: "12px 14px 14px" }}
+      className="tm-dashboard flex-1 overflow-hidden"
+      style={{ padding: "var(--tm-page-padding, 12px 14px 14px)" }}
     >
       <div
+        className="tm-dashboard-grid"
         style={{
           display: "grid",
           height: "100%",
@@ -100,13 +101,13 @@ export function Dashboard() {
           //  r7:     51px   — QuotesPanel ends (rows 6–7 = 114px, −25%); FatigueTimer ends (rows 4–7 = 327px)
           //                   QuotesPanel center = 546px = gap center between AccountSummary/RiskCalc ✓
           //  r8–r12: 1fr    — bottom panels fill remaining space
-          gridTemplateRows: "80px 80px 80px 138px 51px 51px 51px repeat(5, 1fr)",
-          gap: "12px",
+          gridTemplateRows: "var(--tm-dashboard-rows, 80px 80px 80px 138px 51px 51px 51px repeat(5, 1fr))",
+          gap: "var(--tm-panel-gap, 12px)",
         }}
       >
 
         {/* AccountSummary — tall left anchor, rows 1–6 */}
-        <div style={{ gridColumn: "1 / 4", gridRow: "1 / 7" }}>
+        <div className="tm-dashboard-card-container" style={{ gridColumn: "1 / 4", gridRow: "1 / 7" }}>
           <AccountSummaryPanel
             account={data.account}
             accountProfile={data.accountProfile}
@@ -134,12 +135,12 @@ export function Dashboard() {
         </div>
 
         {/* FatigueTimer — right column, rows 5–8 */}
-        <div style={{ gridColumn: "10 / 13", gridRow: "5 / 8", marginTop: "-54px", height: "calc(100% + 54px)" }}>
+        <div className="tm-dashboard-fatigue" style={{ gridColumn: "10 / 13", gridRow: "5 / 8", marginTop: "var(--tm-fatigue-offset, -54px)", height: "var(--tm-fatigue-height, calc(100% + 54px))" }}>
           <FatigueTimer />
         </div>
 
         {/* RiskCalc — tall left-bottom, rows 7–12 */}
-        <div style={{ gridColumn: "1 / 4", gridRow: "7 / 13" }}>
+        <div className="tm-dashboard-card-container" style={{ gridColumn: "1 / 4", gridRow: "7 / 13" }}>
           <RiskCalculatorPlaceholder />
         </div>
 
@@ -149,7 +150,7 @@ export function Dashboard() {
         </div>
 
         {/* CalendarPanel — wide right-bottom, rows 8–13 */}
-        <div style={{ gridColumn: "8 / 13", gridRow: "8 / 13" }}>
+        <div className="tm-dashboard-card-container" style={{ gridColumn: "8 / 13", gridRow: "8 / 13" }}>
           <CalendarPanel calendarDays={data.calendarDays} selectedDate={selectedDate} onSelectDate={handleSelectDate} />
         </div>
 

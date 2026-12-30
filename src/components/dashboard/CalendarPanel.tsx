@@ -133,7 +133,7 @@ export function CalendarPanel({ calendarDays, selectedDate, onSelectDate }: Prop
         WebkitMaskComposite: "xor",
         maskComposite: "exclude",
       } as React.CSSProperties} />
-    <Panel state className="h-full flex flex-col overflow-hidden" style={{ border: "none", borderRadius: "14px", background: "radial-gradient(ellipse at top left, rgba(255,255,255,0.07) 0%, transparent 60%), rgba(8,12,18,0.55)", backdropFilter: "blur(10px)", WebkitBackdropFilter: "blur(10px)", boxShadow: "none" } as React.CSSProperties}>
+    <Panel state className="tm-dashboard-calendar h-full flex flex-col overflow-hidden" style={{ border: "none", borderRadius: "14px", background: "radial-gradient(ellipse at top left, rgba(255,255,255,0.07) 0%, transparent 60%), rgba(8,12,18,0.55)", backdropFilter: "blur(10px)", WebkitBackdropFilter: "blur(10px)", boxShadow: "none" } as React.CSSProperties}>
 
       {/* ── Header ── */}
       <div className="flex items-center justify-between mb-3 shrink-0">
@@ -179,7 +179,7 @@ export function CalendarPanel({ calendarDays, selectedDate, onSelectDate }: Prop
 
         {/* Day cells */}
         <div
-          className="grid grid-cols-7 gap-1 flex-1 min-h-0"
+          className="tm-calendar-days grid grid-cols-7 gap-1 flex-1 min-h-0"
           style={{ gridTemplateRows: `repeat(${grid.length / 7}, minmax(0, 1fr))` }}
         >
           {grid.map((cell, i) => {

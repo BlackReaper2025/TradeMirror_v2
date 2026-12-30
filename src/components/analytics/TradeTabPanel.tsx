@@ -13,6 +13,7 @@ import { tradeIdeas, executions } from "../../db/schema";
 import { getSettings, getAccount, getAccountProfile, getActiveAccounts, type Account, type AccountProfile } from "../../db/queries";
 import { validateTradeIdea, checkOneActiveTradeIdea, cancelPlannedTradeIdea, checkCooldown, type TradeIdeaValidationResult, type RiskCheckInput, type ActiveTradeIdeaCheck, type CooldownCheck } from "../../lib/riskEngine";
 import { plannedTradeStore } from "../../lib/plannedTradeStore";
+import { isMacbookProfile } from "../../lib/deviceProfile";
 
 type Side = "buy" | "sell";
 type OrderType = "market" | "limit" | "stop";
@@ -293,8 +294,21 @@ export function TradeTabPanel({ pair }: { pair: string }) {
 
   const canPlace = hasEntry && hasSl && hasVol && hasPv && !saving && (activeIdea?.ok ?? true) && (cooldown?.ok ?? true);
 
+  const macbook = isMacbookProfile();
+  const placeButton = (
+        <button
+          onClick={handlePlaceTrade}
+          disabled={!canPlace}
+          className="w-full py-2 rounded-md text-[11px] font-bold uppercase tracking-wide transition-all disabled:opacity-40"
+          style={{ background: "var(--accent-dim)", border: "1px solid var(--accent-border)", color: "var(--accent-text)" }}
+        >
+          {saving ? "Checking…" : "Place Trade (Planning Mode)"}
+        </button>
+  );
+
   return (
-    <div style={{ height: "100%", overflowY: "auto", padding: "10px 10px 4px" }}>
+    <div className="tm-trade-panel" style={{ height: "100%", padding: "var(--tm-trade-panel-padding, 10px 10px 4px)" }}>
+      <div className="tm-trade-scroll">
       <div
         className="text-[9px] font-bold uppercase tracking-wider text-center py-1 rounded mb-3"
         style={{ background: "rgba(251,191,36,0.1)", border: "1px solid rgba(251,191,36,0.3)", color: "#fbbf24" }}
@@ -456,14 +470,7 @@ export function TradeTabPanel({ pair }: { pair: string }) {
           </div>
         )}
 
-        <button
-          onClick={handlePlaceTrade}
-          disabled={!canPlace}
-          className="w-full py-2 rounded-md text-[11px] font-bold uppercase tracking-wide transition-all disabled:opacity-40"
-          style={{ background: "var(--accent-dim)", border: "1px solid var(--accent-border)", color: "var(--accent-text)" }}
-        >
-          {saving ? "Checking…" : "Place Trade (Planning Mode)"}
-        </button>
+        {!macbook && placeButton}
 
         {missingRiskInputs.length > 0 && (
           <div className="flex flex-col gap-1 text-[10px] p-2 rounded-md" style={{ background: "rgba(248,113,113,0.08)", border: "1px solid rgba(248,113,113,0.25)", color: "#f87171" }}>
@@ -496,6 +503,8 @@ export function TradeTabPanel({ pair }: { pair: string }) {
           </div>
         )}
       </div>
+      </div>
+      {macbook && <div className="tm-trade-footer">{placeButton}</div>}
     </div>
   );
 }

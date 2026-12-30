@@ -18,6 +18,7 @@ import { getSettings, getAllTradesWithJournal, addTradeImage, localDateStr, type
 import { PairSelector, ALL_ASSETS } from "../components/analytics/PairSelector";
 import { TradeTabPanel } from "../components/analytics/TradeTabPanel";
 import { plannedTradeStore } from "../lib/plannedTradeStore";
+import { isMacbookProfile, viewportPopoverStyle } from "../lib/deviceProfile";
 import { InstrumentTicker }      from "../components/analytics/InstrumentTicker";
 import { AnalyticsClock }        from "../components/analytics/AnalyticsClock";
 import { useAnalytics, setLiveAnalytics, signalHistory, historicalAccuracy,
@@ -3587,7 +3588,7 @@ function TfDropdown<T extends string>({ value, options, onChange }: {
       </button>
       {open && pos && createPortal(
         <div ref={popRef} style={{
-          position: "fixed", top: pos.top, left: pos.left, zIndex: 1000,
+          position: "fixed", ...viewportPopoverStyle(pos, 76), zIndex: 1000,
           background: "var(--bg-panel)", border: "1px solid var(--border-medium)",
           borderRadius: 10, padding: 5, boxShadow: "0 8px 24px rgba(0,0,0,0.45)",
           display: "flex", flexDirection: "column", gap: 2, minWidth: 68,
@@ -3644,7 +3645,7 @@ function MultiTfDropdown({ label, options, active, onToggle, accentColor = "var(
       </button>
       {open && pos && createPortal(
         <div ref={popRef} style={{
-          position: "fixed", top: pos.top, left: pos.left, zIndex: 1000,
+          position: "fixed", ...viewportPopoverStyle(pos, 150), zIndex: 1000,
           background: "var(--bg-panel)", border: "1px solid var(--border-medium)",
           borderRadius: 10, padding: "8px 10px", boxShadow: "0 8px 24px rgba(0,0,0,0.45)", minWidth: 130,
         }}>
@@ -3709,7 +3710,7 @@ function InstrumentPicker({ pair, onChange }: { pair: string; onChange: (p: stri
       </button>
       {open && pos && createPortal(
         <div ref={popRef} style={{
-          position: "fixed", top: pos.top, left: pos.left, zIndex: 1000,
+          position: "fixed", ...viewportPopoverStyle(pos, 180), zIndex: 1000,
           background: "var(--bg-panel)", border: "1px solid var(--border-medium)",
           borderRadius: 10, padding: 6, boxShadow: "0 8px 24px rgba(0,0,0,0.45)", width: 180,
         }}>
@@ -3759,6 +3760,7 @@ function ToolbarIconButton({ label, active, disabled, onClick, children, rootRef
       <button
         onClick={onClick}
         disabled={disabled}
+        title={isMacbookProfile() ? label : undefined}
         style={{
           width: 26, height: 26, display: "flex", alignItems: "center", justifyContent: "center",
           background: active ? "var(--accent-dim)" : "transparent",
@@ -6051,7 +6053,7 @@ function PriceHistoryChart({
   );
 
   return (
-    <div ref={captureRef} style={{
+    <div ref={captureRef} className="tm-chart-column" style={{
       // width is the flex-basis (flex-basis:auto defers to it); flexShrink
       // must stay 1 whenever expandWidth is true so the row can still make
       // room for the divider next to it instead of overflowing past it and
@@ -6061,27 +6063,27 @@ function PriceHistoryChart({
       // stretches to fill via the parent row's alignItems:stretch — except
       // in compact (Quad View tile) mode, where the parent is a grid cell,
       // not a stretching flex row, so it needs an explicit height:100%.
-      width: expandWidth ? "100%" : "76%", marginBottom: 10,
-      flexShrink: expandWidth ? 1 : 0,
+      width: expandWidth ? "100%" : "var(--tm-chart-width, 76%)", marginBottom: "var(--tm-chart-bottom-gap, 10px)",
+      flexShrink: expandWidth ? 1 : "var(--tm-chart-shrink, 0)",
       ...(expandHeight ? { display: "flex", flexDirection: "column", minHeight: 0 } : {}),
       ...(compact ? { height: "100%" } : {}),
     }}>
       {/* Toolbar: timeframes · Indicators button · view mode */}
-      <div style={{ display: "flex", alignItems: "center", marginBottom: 4, flexShrink: 0, overflowX: "auto", minHeight: 34, paddingLeft: compact ? 10 : 0 }}>
+      <div className="tm-chart-toolbar" style={{ display: "flex", alignItems: "center", marginBottom: 4, flexShrink: 0, minHeight: 34, paddingLeft: compact ? 10 : 0 }}>
         {/* Compact mode (each Quad View tile is its own PriceHistoryChart
             instance) — instrument picker + condensed Chart-TF/Supply-Demand/
             Trend-Lines dropdowns instead of the full button rows below, so a
             quarter-width tile still has every control, just collapsed. */}
         {compact && (
-          <div style={{ display: "flex", gap: 6, alignItems: "center", flexShrink: 0 }}>
+          <div className="tm-chart-toolbar-group" style={{ display: "flex", gap: 6, alignItems: "center", flexShrink: "var(--tm-toolbar-shrink, 0)" }}>
             <InstrumentPicker pair={pair} onChange={(p) => onPairChange?.(p)} />
             {/* Timeframe/Supply-Demand/Trend Lines are synced while locked
                 (see quadSyncEvents) — greyed out + non-interactive on the
                 non-primary tiles receiving that sync, since they're being
                 driven by the primary tile's toolbar instead. Instrument stays
                 independently editable either way (see InstrumentPicker above). */}
-            <div style={{
-              display: "flex", gap: 6, alignItems: "center", flexShrink: 0,
+            <div className="tm-chart-toolbar-group" style={{
+              display: "flex", gap: 6, alignItems: "center", flexShrink: "var(--tm-toolbar-shrink, 0)",
               opacity: quadDisabled ? 0.35 : 1, pointerEvents: quadDisabled ? "none" : "auto",
             }}>
             <TfDropdown value={chartTf} options={["1W","1D","4H","1H","15M","5M","1M"] as const} onChange={setChartTf} />
@@ -6137,8 +6139,8 @@ function PriceHistoryChart({
         )}
         {!compact && <div style={{ width: 1, height: 18, background: "var(--border-medium)", flexShrink: 0, margin: "0 6px" }} />}
         {!compact && (
-        <div style={{ display: "flex", flexShrink: 0 }}>
-          <div style={{ display: "flex", gap: 6, alignItems: "center", flexShrink: 0 }}>
+        <div className="tm-chart-toolbar-group" style={{ display: "flex", flexShrink: "var(--tm-toolbar-shrink, 0)" }}>
+          <div className="tm-chart-toolbar-group" style={{ display: "flex", gap: 6, alignItems: "center", flexShrink: "var(--tm-toolbar-shrink, 0)" }}>
             <div ref={zoneSettingsGroupRef} style={{ display: "flex", gap: 3, alignItems: "center", flexShrink: 0 }} data-zone-settings-panel>
               <span style={{
                 fontSize: 9, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.08em",
@@ -6174,7 +6176,7 @@ function PriceHistoryChart({
               ))}
               {showZoneSettings && zoneSettingsPos && createPortal(
                 <div ref={zoneSettingsPopoverRef} style={{
-                  position: "fixed", top: zoneSettingsPos.top, left: zoneSettingsPos.left, zIndex: 1000,
+                  position: "fixed", ...viewportPopoverStyle(zoneSettingsPos, 220), zIndex: 1000,
                   background: "var(--bg-panel)", border: "1px solid var(--border-medium)",
                   borderRadius: 10, padding: "10px 12px", width: 220,
                   boxShadow: "0 8px 24px rgba(0,0,0,0.45)",
@@ -6265,7 +6267,7 @@ function PriceHistoryChart({
               ))}
               {showTrendSettings && trendSettingsPos && createPortal(
                 <div ref={trendSettingsPopoverRef} style={{
-                  position: "fixed", top: trendSettingsPos.top, left: trendSettingsPos.left, zIndex: 1000,
+                  position: "fixed", ...viewportPopoverStyle(trendSettingsPos, 220), zIndex: 1000,
                   background: "var(--bg-panel)", border: "1px solid var(--border-medium)",
                   borderRadius: 10, padding: "10px 12px", minWidth: 190,
                   boxShadow: "0 8px 24px rgba(0,0,0,0.45)",
@@ -6346,8 +6348,8 @@ function PriceHistoryChart({
         {/* Reversal through Candles — all synced while Quad View is locked;
             greyed out + non-interactive on non-primary tiles receiving that
             sync (see quadDisabled / quadSyncEvents). */}
-        <div style={{
-          display: "flex", gap: 5, alignItems: "center", flexShrink: 0,
+        <div className="tm-chart-toolbar-group" style={{
+          display: "flex", gap: 5, alignItems: "center", flexShrink: "var(--tm-toolbar-shrink, 0)",
           opacity: quadDisabled ? 0.35 : 1, pointerEvents: quadDisabled ? "none" : "auto",
         }}>
           {/* Reversal Candles toggle — right-click for settings */}
@@ -6374,7 +6376,7 @@ function PriceHistoryChart({
           </button>
           {showReversalSettings && reversalSettingsPos && createPortal(
             <div ref={reversalSettingsPopoverRef} style={{
-              position: "fixed", top: reversalSettingsPos.top, left: reversalSettingsPos.left, zIndex: 1000,
+              position: "fixed", ...viewportPopoverStyle(reversalSettingsPos, 280), zIndex: 1000,
               background: "var(--bg-panel)", border: "1px solid var(--border-medium)",
               borderRadius: 10, padding: "10px 12px", width: 280,
               boxShadow: "0 8px 24px rgba(0,0,0,0.45)",
@@ -6573,7 +6575,7 @@ function PriceHistoryChart({
           </button>
           {showOrbSettings && orbSettingsPos && createPortal(
             <div ref={orbSettingsPopoverRef} style={{
-              position: "fixed", top: orbSettingsPos.top, left: orbSettingsPos.left, zIndex: 1000,
+              position: "fixed", ...viewportPopoverStyle(orbSettingsPos, 170), zIndex: 1000,
               background: "var(--bg-panel)", border: "1px solid var(--border-medium)",
               borderRadius: 10, padding: "10px 12px", width: 170,
               boxShadow: "0 8px 24px rgba(0,0,0,0.45)",
@@ -6631,7 +6633,7 @@ function PriceHistoryChart({
             </button>
             {showSessionSettings && sessionSettingsPos && createPortal(
               <div ref={sessionSettingsPopoverRef} style={{
-                position: "fixed", top: sessionSettingsPos.top, left: sessionSettingsPos.left, zIndex: 1000,
+                position: "fixed", ...viewportPopoverStyle(sessionSettingsPos, 220), zIndex: 1000,
                 background: "var(--bg-panel)", border: "1px solid var(--border-medium)",
                 borderRadius: 10, padding: "10px 12px", minWidth: 190,
                 boxShadow: "0 8px 24px rgba(0,0,0,0.45)",
@@ -6711,7 +6713,7 @@ function PriceHistoryChart({
           </button>
           {showPivotSettings && pivotSettingsPos && createPortal(
             <div ref={pivotSettingsPopoverRef} style={{
-              position: "fixed", top: pivotSettingsPos.top, left: pivotSettingsPos.left, zIndex: 1000,
+              position: "fixed", ...viewportPopoverStyle(pivotSettingsPos, 160), zIndex: 1000,
               background: "var(--bg-panel)", border: "1px solid var(--border-medium)",
               borderRadius: 10, padding: "10px 12px", width: 160,
               boxShadow: "0 8px 24px rgba(0,0,0,0.45)",
@@ -6768,7 +6770,7 @@ function PriceHistoryChart({
           </button>
           {showNewsSettings && newsSettingsPos && createPortal(
             <div ref={newsSettingsPopoverRef} style={{
-              position: "fixed", top: newsSettingsPos.top, left: newsSettingsPos.left, zIndex: 1000,
+              position: "fixed", ...viewportPopoverStyle(newsSettingsPos, 340), zIndex: 1000,
               background: "var(--bg-panel)", border: "1px solid var(--border-medium)",
               borderRadius: 10, padding: "10px 12px", width: 340,
               boxShadow: "0 8px 24px rgba(0,0,0,0.45)",
@@ -6890,7 +6892,7 @@ function PriceHistoryChart({
             </button>
             {showIndPanel && indPanelPos && createPortal(
               <div ref={indPanelPopoverRef} style={{
-                position: "fixed", top: indPanelPos.top, left: indPanelPos.left, zIndex: 1000,
+                position: "fixed", ...viewportPopoverStyle(indPanelPos, 210), zIndex: 1000,
                 background: "var(--bg-panel)", border: "1px solid var(--border-medium)",
                 borderRadius: 10, padding: "8px 0", minWidth: 180,
                 boxShadow: "0 8px 24px rgba(0,0,0,0.45)",
@@ -6949,7 +6951,7 @@ function PriceHistoryChart({
           >{viewMode}</button>
           {showCandleSettings && candleSettingsPos && createPortal(
             <div ref={candleSettingsPopoverRef} style={{
-              position: "fixed", top: candleSettingsPos.top, left: candleSettingsPos.left, zIndex: 1000,
+              position: "fixed", ...viewportPopoverStyle(candleSettingsPos, 200), zIndex: 1000,
               background: "var(--bg-panel)", border: "1px solid var(--border-medium)",
               borderRadius: 10, padding: "10px 12px", width: 200,
               boxShadow: "0 8px 24px rgba(0,0,0,0.45)",
@@ -6988,7 +6990,7 @@ function PriceHistoryChart({
           )}
           {showSnapshotPicker && snapshotPos && createPortal(
             <div ref={snapshotPopoverRef} style={{
-              position: "fixed", top: snapshotPos.top, left: snapshotPos.left, zIndex: 1000,
+              position: "fixed", ...viewportPopoverStyle(snapshotPos, 260), zIndex: 1000,
               background: "var(--bg-panel)", border: "1px solid var(--border-medium)",
               borderRadius: 10, padding: "10px 12px", width: 260,
               boxShadow: "0 8px 24px rgba(0,0,0,0.45)",
@@ -7124,7 +7126,7 @@ function PriceHistoryChart({
         {/* Snapshot + master collapse/expand — stay in the toolbar row (so
             they're never over the candles/data), pinned to its right edge,
             which sits directly above the chart's price scale below. */}
-        <div style={{ display: "flex", alignItems: "center", gap: 5, flexShrink: 0, marginLeft: rightOfChartCollapsed ? 0 : "auto" }}>
+        <div className="tm-chart-primary-actions" style={{ display: "flex", alignItems: "center", gap: 5, flexShrink: 0, marginLeft: rightOfChartCollapsed ? 0 : "auto" }}>
           <div style={{ width: 1, height: 18, background: "var(--border-medium)", flexShrink: 0 }} />
           {/* Quad View lock — this tile's toolbar (timeframe, overlays, view
               mode, candle colors) drives the other 3 while locked; only
@@ -7180,7 +7182,7 @@ function PriceHistoryChart({
             Snapshot/Expand/Quad above — a 2x2 grid of charts has no room for
             a full tool rail on each one. */}
         {!compact && (
-          <div style={{
+          <div className="tm-chart-drawing-rail" style={{
             width: 34, flexShrink: 0, display: "flex", flexDirection: "column", alignItems: "center",
             gap: 3, padding: "8px 0", background: "var(--bg-panel)", borderRight: "1px solid var(--border-subtle)",
           }}>
@@ -7384,7 +7386,7 @@ function PriceHistoryChart({
             ))}
           </div>
         )}
-        <div ref={containerRef} style={{ height: (expandHeight || compact) ? "100%" : 480 + heightBoost, opacity: tfLoading ? 0.3 : 1 }} />
+        <div ref={containerRef} style={{ height: (expandHeight || compact) ? "100%" : `var(--tm-chart-height, ${480 + heightBoost}px)`, opacity: tfLoading ? 0.3 : 1 }} />
         </div>
       </div>
     </div>
@@ -14780,12 +14782,12 @@ function NewsAndCalendarPanelImpl({
       overflow: "hidden",
     }}>
       {/* Tab strip — integrated header of the panel, not a separate floating row */}
-      <div style={{ display: "flex", alignItems: "center", gap: 4, flexShrink: 0, padding: "6px 8px 0" }}>
+      <div className="tm-news-tabs" style={{ display: "flex", alignItems: "center", gap: 4, flexShrink: 0, padding: "6px 8px 0" }}>
         {(["news", "calendar", "trade"] as const).map(t => {
           const active = tab === t;
           return (
             <button key={t} onClick={() => setTab(t)} style={{
-              fontSize: 9, fontWeight: 700, padding: "6px 10px",
+              fontSize: 9, fontWeight: 700, padding: "var(--tm-news-tab-padding, 6px 10px)",
               textTransform: "uppercase", letterSpacing: "0.08em",
               background: "transparent", border: "none",
               borderBottom: active ? "2px solid var(--accent-text)" : "2px solid transparent",
@@ -14819,7 +14821,7 @@ function NewsAndCalendarPanelImpl({
       </div>
       {showSettings && settingsPos && createPortal(
         <div ref={settingsPopoverRef} style={{
-          position: "fixed", top: settingsPos.top, left: settingsPos.left, zIndex: 1000,
+          position: "fixed", ...viewportPopoverStyle(settingsPos, 200), zIndex: 1000,
           background: "var(--bg-panel)", border: "1px solid var(--border-medium)",
           borderRadius: 10, padding: "10px 12px", width: 200,
           boxShadow: "0 8px 24px rgba(0,0,0,0.45)",
@@ -16479,10 +16481,10 @@ export function AnalyticsV3() {
 
   return (
     <div
-      className="flex-1 overflow-hidden flex flex-col"
+      className="tm-analytics flex-1 overflow-hidden flex flex-col"
       style={{
-        padding:    "12px 14px 14px",
-        gap:        "12px",
+        padding:    "var(--tm-page-padding, 12px 14px 14px)",
+        gap:        "var(--tm-panel-gap, 12px)",
         background: VERDICT_COLORS[verdict].gradient,
         ...VERDICT_COLORS[verdict].vars,
       }}
@@ -16597,13 +16599,13 @@ export function AnalyticsV3() {
         {/* ── Scrollable bottom rows — category container panels ──
             paddingTop intentionally 0 — the first child below carries the
             10px of initial spacing instead. */}
-        <div className="flex-1 min-h-0" style={{
+        <div className="tm-analytics-content flex-1 min-h-0" style={{
           display: "flex", flexDirection: "column",
           // marginRight eats 8px of the page's own right padding so the
           // scrollbar itself sits 8px further right, closer to the window
           // edge; paddingRight bumped by the same 8px so content still ends
           // up at its original spot — only the scrollbar's position moves.
-          overflowY: effectiveBelowChartCollapsed ? "hidden" : "auto", paddingTop: "0", paddingRight: "18px", marginRight: "-8px",
+          overflowY: effectiveBelowChartCollapsed ? "hidden" : "auto", paddingTop: "0", paddingRight: "var(--tm-analytics-scroll-padding, 18px)", marginRight: "var(--tm-analytics-scroll-offset, -8px)",
         }}>
           {sheetRows.length === 0 && (
             // Same footprint as the real chart+toolbar below (toolbar strip +
@@ -16613,7 +16615,7 @@ export function AnalyticsV3() {
             <div style={{ marginTop: 10, flexShrink: 0, width: effectiveRightOfChartCollapsed ? "100%" : "76%" }}>
               <div style={{ height: 34, marginBottom: 4 }} />
               <div style={{
-                height: 480 + chartHeightBoost, borderRadius: 14,
+                height: `var(--tm-chart-height, ${480 + chartHeightBoost}px)`, borderRadius: 14,
                 background: "var(--bg-panel-alt)", border: "1px solid var(--border-subtle)",
                 display: "flex", alignItems: "center", justifyContent: "center",
                 color: "var(--text-muted)", fontSize: 12, letterSpacing: "0.05em",
@@ -16623,14 +16625,14 @@ export function AnalyticsV3() {
             </div>
           )}
           {sheetRows.length > 0 && (
-            <div style={{
-              display: "flex", alignItems: effectiveBelowChartCollapsed ? "stretch" : "flex-start", marginTop: 10,
+            <div className="tm-chart-row" style={{
+              display: "flex", alignItems: `var(--tm-chart-row-align, ${effectiveBelowChartCollapsed ? "stretch" : "flex-start"})`, marginTop: 10,
               ...(effectiveBelowChartCollapsed ? { flex: 1, minHeight: 0 } : { flexShrink: 0 }),
             }}>
               {quadView ? (
-                <div ref={quadGridRef} style={{
-                  width: effectiveRightOfChartCollapsed ? "100%" : "76%", marginBottom: 10, flexShrink: effectiveRightOfChartCollapsed ? 1 : 0,
-                  display: "grid", gridTemplateColumns: "1fr 1fr", gridTemplateRows: "1fr 1fr", gap: 1,
+                <div ref={quadGridRef} className="tm-quad-grid" style={{
+                  width: effectiveRightOfChartCollapsed ? "100%" : "76%", marginBottom: "var(--tm-chart-bottom-gap, 10px)", flexShrink: effectiveRightOfChartCollapsed ? 1 : 0,
+                  display: "grid", gridTemplateColumns: "var(--tm-quad-tracks, 1fr 1fr)", gridTemplateRows: "var(--tm-quad-tracks, 1fr 1fr)", gap: 1,
                   background: "var(--border-medium)", borderRadius: 14, overflow: "hidden",
                   height: effectiveBelowChartCollapsed ? "100%" : 480 + chartHeightBoost,
                   ...(effectiveBelowChartCollapsed ? { flex: 1, minHeight: 0 } : {}),
@@ -16679,7 +16681,7 @@ export function AnalyticsV3() {
               </div>
               )}
               {!rightOfChartCollapsed && !quadView && (
-              <div style={{ flex: 1, minWidth: 0, paddingLeft: 16, paddingRight: 0, marginTop: 4, position: "relative" }}>
+              <div className="tm-chart-side" style={{ flex: "var(--tm-side-flex, 1)", minWidth: 0, paddingLeft: "var(--tm-side-padding, 16px)", paddingRight: 0, marginTop: 4, position: "relative" }}>
                 <div ref={rightPanelHeaderRef}>
                 {/* Outer: fixed to the panel's actual available width, clips
                     anything past it. Inner: rendered at natural size, then
@@ -16732,7 +16734,7 @@ export function AnalyticsV3() {
                 )}
                 {latestRow && (
                   <>
-                    <div style={{ display: "flex", gap: 26, justifyContent: "center" }}>
+                    <div className="tm-chart-ohlc" style={{ display: "flex", gap: "var(--tm-ohlc-gap, 26px)", justifyContent: "center" }}>
                       {([["Today's Open", latestRow.open], ["Today's High", latestRow.high], ["Today's Low", latestRow.low], ["Today's Close", latestRow.close]] as const).map(([label, value]) => (
                         <div key={label} style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 2 }}>
                           <span style={{ fontSize: 9, fontWeight: 700, color: "var(--text-muted)", textTransform: "uppercase", letterSpacing: "0.1em", whiteSpace: "nowrap" }}>{label}</span>
@@ -16746,7 +16748,7 @@ export function AnalyticsV3() {
                   </>
                 )}
                 </div>
-                <div style={{ marginTop: 14, height: newsBoxHeight }}>
+                <div className="tm-chart-side-content" style={{ marginTop: "var(--tm-side-content-gap, 14px)", height: `var(--tm-side-height, ${newsBoxHeight}px)` }}>
                   <NewsAndCalendarPanel
                     news={newsItems} newsLoading={newsLoading} pair={selectedPair}
                     calendarEvents={calendarEvents} calendarLoading={calendarLoading}

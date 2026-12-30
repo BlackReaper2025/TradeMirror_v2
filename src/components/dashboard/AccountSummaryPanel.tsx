@@ -107,7 +107,7 @@ export function AccountSummaryPanel({
         maskComposite: "exclude",
       } as React.CSSProperties} />
 
-    <Panel state className="h-full flex flex-col gap-0 p-0 overflow-hidden" style={{ border: "none", borderRadius: "14px", background: "radial-gradient(ellipse at top left, rgba(255,255,255,0.07) 0%, transparent 60%), rgba(8,12,18,0.55)", backdropFilter: "blur(10px)", WebkitBackdropFilter: "blur(10px)", boxShadow: "none" } as React.CSSProperties}>
+    <Panel state className="tm-account-summary h-full flex flex-col gap-0 p-0 overflow-hidden" style={{ border: "none", borderRadius: "14px", background: "radial-gradient(ellipse at top left, rgba(255,255,255,0.07) 0%, transparent 60%), rgba(8,12,18,0.55)", backdropFilter: "blur(10px)", WebkitBackdropFilter: "blur(10px)", boxShadow: "none" } as React.CSSProperties}>
 
       {/* ══ ACCOUNT BALANCE ══════════════════════════════════════════════════ */}
       <div
@@ -225,7 +225,7 @@ export function AccountSummaryPanel({
       </div>
 
       {/* ══ STATS WITH TOGGLE ════════════════════════════════════════════════ */}
-      <div className="flex-1 flex flex-col min-h-0">
+      <div className="tm-account-stats flex-1 flex flex-col min-h-0">
 
         {/* Stats header + period pills */}
         <div

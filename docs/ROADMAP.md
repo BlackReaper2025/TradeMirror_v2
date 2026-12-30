@@ -19,6 +19,7 @@ Updated 2026-12-30. Priorities derive from `AGENTS.md`, `Project.md` and the ver
 - [ ] Verify the actual target restoration, consistent portable DB including committed WAL, screenshot linkage, UI preferences/export and any separately stored data before retiring the desktop copy.
 - [ ] On MacBook: verify actual project path, revision and working tree, dependencies/toolchain (Node, Rust, Tauri prerequisites, Python requests/dotenv and timezone support), correct local database and screenshot paths, securely provision the legitimate runtime credentials, and inspect startup side effects before launch. Do not assume Windows paths or compiled binaries transfer.
 - [ ] Establish a baseline build/test plan. Confirm Git state, migration ledger, data integrity, UI compatibility and separately authorized read-only integration checks; record actual results.
+- [ ] Complete native DESKTOP/MACBOOK UI acceptance after the approved device-profile implementation and isolated browser checks. Use [DEVICE_LAYOUT.md](DEVICE_LAYOUT.md); preserve existing desktop appearance, validate MacBook viewport/controls, resize/fullscreen, and do not launch on the restored Mac until its separate safety checks are complete.
 
 ## Immediate development phase — stabilize the foundation
 

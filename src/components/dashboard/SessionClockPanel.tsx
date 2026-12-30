@@ -201,7 +201,7 @@ export function SessionClockPanel() {
   }, [displayedSession]);
 
   return (
-    <div style={{ position: "relative" }}>
+    <div className="tm-session-clock-wrap" style={{ position: "relative" }}>
     {/* Gradient border overlay — zero layout impact via CSS mask */}
     <div style={{
       position: "absolute", inset: 0, borderRadius: "14px", padding: "1.5px", pointerEvents: "none", zIndex: 10,
@@ -210,7 +210,7 @@ export function SessionClockPanel() {
       WebkitMaskComposite: "xor",
       maskComposite: "exclude",
     } as React.CSSProperties} />
-    <Panel state className="flex flex-col gap-0 p-0 overflow-hidden" style={{ border: "none", borderRadius: "14px", background: "radial-gradient(ellipse at top left, rgba(255,255,255,0.07) 0%, transparent 60%), rgba(8,12,18,0.55)", backdropFilter: "blur(10px)", WebkitBackdropFilter: "blur(10px)", boxShadow: "none" } as React.CSSProperties}>
+    <Panel state className="tm-session-clock flex flex-col gap-0 p-0 overflow-hidden" style={{ border: "none", borderRadius: "14px", background: "radial-gradient(ellipse at top left, rgba(255,255,255,0.07) 0%, transparent 60%), rgba(8,12,18,0.55)", backdropFilter: "blur(10px)", WebkitBackdropFilter: "blur(10px)", boxShadow: "none" } as React.CSSProperties}>
       <style>{`
         @keyframes session-badge-glow {
           from { box-shadow: 0 0 2px 0px var(--badge-glow); }

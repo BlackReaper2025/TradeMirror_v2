@@ -80,6 +80,15 @@ DONE
 - DO NOT rebuild Analytics V3
 - DO NOT break Trade Log structure
 
+## Supported development environments (approved 2026-12-30)
+
+- `DESKTOP`: Windows desktop, 16:9 reference aspect ratio. Preserve its existing layout and functionality.
+- `MACBOOK`: Apple MacBook, 1710 × 1107 effective reference display (approximately 1.545:1). Responsive sizing/reflow within the existing Dashboard grid and other existing UI structures is approved for this profile; this is not permission to redesign the Dashboard or Analytics V3.
+- Maintain one shared codebase and both device profiles. Determine machine identity once at startup; adapt layout to the actual CSS viewport and container dimensions independently of machine identity, including resizing and fullscreen.
+- Keep profile-specific CSS scoped to `html[data-device="MACBOOK"]` or the explicitly intended profile. Never hide essential controls, use global zoom, duplicate application logic, or introduce margin/offset hacks. Allow intended panel-local scrolling; retain risk guards and business logic.
+- Machine-specific overrides are local `~/.trademirror/device.json`, never Git-tracked configuration. Use the centralized profile resolver and startup log; see [device layout guide](docs/DEVICE_LAYOUT.md).
+- Future UI changes must validate both profiles (including reduced viewport sizes, navigation, controls, fullscreen and chart modes), and record actual test outcomes and any outstanding native-device validation. Keep native startup/migrations/broker operations separately authorized; use isolated fixtures for UI checks.
+
 DO NOT:
 - use margin hacks
 - use manual offsets

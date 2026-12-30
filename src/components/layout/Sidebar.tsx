@@ -346,11 +346,11 @@ export function Sidebar({ activePage, onNavigate, collapsed, onToggleCollapse }:
     return () => window.removeEventListener("tm:prefs-changed", handler);
   }, []);
 
-  const width = collapsed ? 56 : 220;
+  const width = collapsed ? 56 : "var(--tm-sidebar-width, 220px)";
 
   return (
     <aside
-      className="flex flex-col h-full select-none"
+      className="tm-sidebar flex flex-col h-full select-none"
       style={{
         width, minWidth: width,
         background: "var(--bg-sidebar)",
@@ -433,7 +433,7 @@ export function Sidebar({ activePage, onNavigate, collapsed, onToggleCollapse }:
 
       {/* ── Nav ── */}
       <nav
-        className="flex-1 flex flex-col gap-0.5 overflow-hidden"
+        className="tm-sidebar-nav flex-1 flex flex-col gap-0.5 overflow-hidden"
         style={{ padding: collapsed ? "8px 4px" : "8px 8px" }}
       >
         {NAV_ITEMS.map(({ id, label, icon }) => (
@@ -461,7 +461,7 @@ export function Sidebar({ activePage, onNavigate, collapsed, onToggleCollapse }:
 
       {/* ── Bottom section ── */}
       <div
-        className="flex flex-col shrink-0"
+        className="tm-sidebar-bottom flex flex-col shrink-0"
         style={{
           borderTop: "1px solid var(--border-subtle)",
           paddingTop: 8,

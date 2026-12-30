@@ -1,5 +1,6 @@
 use tauri_plugin_sql::{Builder as SqlBuilder, Migration, MigrationKind};
 use tauri::Manager;
+mod device_profile;
 
 // ─── List image files in a folder ─────────────────────────────────────────────
 
@@ -1140,6 +1141,11 @@ pub fn run() {
                 .build(),
         )
         .setup(|app| {
+            let home = app.path().home_dir().ok();
+            let profile = device_profile::load(home.as_deref());
+            println!("[device] {} ({})", profile.device.as_str(), profile.source);
+            app.manage(profile);
+
             let db_path = app.path().app_data_dir()?.join("trademirror.db");
             let path_str = db_path.to_str().unwrap_or("").to_string();
 
@@ -1166,7 +1172,7 @@ pub fn run() {
 
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![list_images, read_credentials_file, write_text_file, save_trade_screenshot, save_chart_screenshot, get_candles_v3, sync_oanda_candles_v3, send_test_notification, send_telegram_message, get_forex_news, get_economic_calendar, get_stored_economic_events, sync_treasury_auctions, get_stored_treasury_auctions, backfill_treasury_auctions, get_live_price, get_live_candles, get_live_candles_computed, get_synthesis, tradelocker_connect, tradelocker_disconnect, tradelocker_status, tradelocker_list_accounts, tradelocker_get_account_state, tradelocker_get_positions, tradelocker_get_orders, tradelocker_get_orders_history, tradelocker_get_instruments, tradelocker_get_instrument_details, oanda_list_accounts, oanda_get_account_summary, oanda_get_open_positions, oanda_get_open_trades, oanda_get_trades_history, oanda_get_pending_orders])
+        .invoke_handler(tauri::generate_handler![device_profile::get_device_profile, list_images, read_credentials_file, write_text_file, save_trade_screenshot, save_chart_screenshot, get_candles_v3, sync_oanda_candles_v3, send_test_notification, send_telegram_message, get_forex_news, get_economic_calendar, get_stored_economic_events, sync_treasury_auctions, get_stored_treasury_auctions, backfill_treasury_auctions, get_live_price, get_live_candles, get_live_candles_computed, get_synthesis, tradelocker_connect, tradelocker_disconnect, tradelocker_status, tradelocker_list_accounts, tradelocker_get_account_state, tradelocker_get_positions, tradelocker_get_orders, tradelocker_get_orders_history, tradelocker_get_instruments, tradelocker_get_instrument_details, oanda_list_accounts, oanda_get_account_summary, oanda_get_open_positions, oanda_get_open_trades, oanda_get_trades_history, oanda_get_pending_orders])
         .manage(AlertEngineHandle(std::sync::Arc::new(std::sync::Mutex::new(None))))
         .manage(AlertEngineShutdown(std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false))))
         .build(tauri::generate_context!())

@@ -190,7 +190,7 @@ export function RiskCalculatorPlaceholder() {
         </div>
 
         {/* ── Body ── */}
-        <div className="flex-1 flex flex-col gap-2.5 px-4 py-2.5 overflow-hidden">
+        <div className="tm-risk-body flex-1 flex flex-col gap-2.5 px-4 py-2.5 overflow-hidden">
 
           {/* Direction */}
           <div className="flex gap-2">

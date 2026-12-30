@@ -859,7 +859,7 @@ export function Settings() {
 
   return (
     <>
-    <div className="flex-1 flex flex-col overflow-hidden" style={{ padding: "14px 24px" }}>
+    <div className="tm-settings flex-1 flex flex-col overflow-hidden" style={{ padding: "14px 24px" }}>
       <div className="flex flex-col gap-2 flex-1 min-h-0" style={{ maxWidth: 1040 }}>
 
         <h1 className="text-[15px] font-semibold" style={{ color: "var(--text-primary)" }}>Settings</h1>
