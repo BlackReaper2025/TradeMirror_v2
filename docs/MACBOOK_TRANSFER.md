@@ -1,10 +1,28 @@
 # TradeMirror desktop-to-MacBook handoff
 
-Prepared 2026-12-30. **Do not launch the Mac app until the backup, restore,
-path review and startup side effects are checked.** This is a transfer plan,
-not proof that the backup or transfer has already happened.
+Prepared and updated 2026-12-30. **Do not launch the Mac app until the backup,
+restore, path review and startup side effects are checked.**
 
-## Verified desktop inventory
+## Current handoff checkpoint
+
+- Desktop checkpoint branch: `handoff/desktop-2026-12-30`; source checkpoint
+  commit `f10e536c9afad3a37d3b0f1f1df506e743142a05`. Geoff successfully
+  committed and pushed the 33 approved files. A GitHub comparison independently
+  confirmed the remote branch was identical to the local commit (0/0). Main
+  remains unchanged. Local Claude settings remain intentionally excluded.
+- Geoff reported the corrected encrypted archive integrity test succeeded.
+  Retain it and the desktop originals until the target recovery is validated.
+- The desktop Git checkpoint and backup creation steps below are historical
+  procedures: **do not repeat branch creation or re-commit the source
+  checkpoint**. Closing documentation may be saved in a later docs-only
+  descendant commit on the same branch. Verify the actual remote revision at
+  Mac startup rather than resetting to this older source checkpoint.
+- Next: locate the existing Mac checkout, inspect its branch/working tree/HEAD
+  and preserve any local work before fetching or checking out the handoff
+  branch. Follow section 3 for restoration and validation. No Mac launch or
+  restoration has yet been independently verified.
+
+## Verified desktop inventory before source checkpoint
 
 - Main HEAD `45d36791bca2d691451d038528841ed3a254a22a`, locally known
   `origin/main` divergence 0/0; zero staged files. 21 modified tracked files
@@ -176,7 +194,8 @@ git ls-remote origin refs/heads/handoff/desktop-2026-12-30
 
 The two commit hashes should match. Keep the desktop and encrypted archive
 until Mac restoration is validated. No commits, pushes, staging or branch
-changes were performed by Codex during preparation.
+changes were performed by Codex itself. Geoff subsequently performed the
+approved source checkpoint and push; see the current handoff above.
 
 ## 3. MacBook restore and validation
 
