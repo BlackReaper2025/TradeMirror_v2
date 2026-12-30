@@ -47,60 +47,115 @@ html, body, #root {
   overflow: hidden;
 }
 
+/* One local variable font. Chromium rounds the ascent and descent for each
+   size, so small labels and larger headings need separate metrics. */
+@font-face {
+  font-family: Geist;
+  src: url("/fonts/Geist.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+  ascent-override: 95%;
+  descent-override: 24%;
+  line-gap-override: 0%;
+}
+
+@font-face {
+  font-family: "Geist Heading";
+  src: url("/fonts/Geist.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+  ascent-override: 96.25%;
+  descent-override: 25.2%;
+  line-gap-override: 0%;
+}
+
+/* Apple WebKit keeps fractional metrics. Match the system font's 1980-unit
+   ascent and 432-unit descent on its 2048-unit em at both sizes. */
+@supports (font: -apple-system-body) {
+  @font-face {
+    font-family: "Geist Mac";
+    src: url("/fonts/Geist.woff2") format("woff2");
+    font-weight: 100 900;
+    font-display: swap;
+    ascent-override: 96.6796875%;
+    descent-override: 21.09375%;
+    line-gap-override: 0%;
+  }
+}
+
 body {
-  font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', sans-serif;
+  font-family: var(--tm-ui-font);
   -webkit-font-smoothing: antialiased;
-  background-color: #080c12;
-  color: #dce6f4;
+  background-color: var(--bg-base);
+  color: var(--text-primary);
+}
+
+/* Keep values, body text and controls that size to their text in the UI font. */
+.tm-sidebar button.text-left > span,
+.tm-sidebar .tracking-tight,
+.tm-sidebar .tracking-widest.text-\[13px\] {
+  font-family: var(--tm-heading-font);
+}
+
+.tm-sidebar .tracking-wider,
+.tm-settings h1,
+.tm-settings h2,
+.tm-settings .tracking-widest {
+  font-family: var(--tm-label-font);
+}
+
+/* Compact Dashboard cards need the original widths for wrapping and controls. */
+@media (min-width: 1680px) {
+  .tm-dashboard .justify-between > .tracking-widest.text-\[14px\],
+  .tm-session-clock .tracking-widest.mb-3 {
+    font-family: var(--tm-heading-font);
+  }
+
+  .tm-risk-body .tracking-wider {
+    font-family: var(--tm-label-font);
+  }
 }
 
 /* ─── Theme Tokens ──────────────────────────────────── */
 :root {
-  /* Backgrounds — never overridden by state; surfaces stay neutral dark */
-  --bg-base:          #080c12;
-  --bg-sidebar:       #060a0f;
-  --bg-panel:         #0d1219;
-  --bg-panel-alt:     #101620;
-  --bg-hover:         #141c28;
+  --tm-ui-font: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', sans-serif;
+  --tm-heading-font: "Geist Mac", "Geist Heading", var(--tm-ui-font);
+  --tm-label-font: "Geist Mac", Geist, var(--tm-ui-font);
+  --bg-base:          #0a0a0b;
+  --bg-sidebar:       var(--bg-base);
+  --bg-panel:         #121214;
+  --bg-panel-alt:     #1a1a1d;
+  --bg-hover:         #242427;
 
-  /* Borders */
-  --border-subtle:    rgba(255, 255, 255, 0.055);
-  --border-medium:    rgba(255, 255, 255, 0.09);
-  --border-strong:    rgba(255, 255, 255, 0.14);
+  --border-subtle:    #26262b;
+  --border-medium:    #3a3a40;
+  --border-strong:    #52525b;
 
-  /* Text — slightly lifted secondary/muted for comfortable reading */
-  --text-primary:     #dce6f4;
-  --text-secondary:   #7a8fa8;   /* was #64748b — more legible on dark bg */
-  --text-muted:       #4a5568;   /* was #374151 — lifted one step */
-  --text-label:       #8899aa;
+  --text-primary:     #f4f4f5;
+  --text-secondary:   #a1a1aa;
+  --text-muted:       #8b8b94;
+  --text-label:       #a1a1aa;
 
-  /* ── Accent: green (default / target hit) — yellow-green ── */
-  /* ── Accent: green (default / target hit) — yellow-green ── */
-  /* ── Accent: green (default / target hit) — yellow-green ── */
-  /* ── Accent: green (default / target hit) — yellow-green ── */
-  --accent:           #7ed62e;
-  --accent-dim:       rgba(126, 214, 46, 0.18);
-  --accent-glow:      rgba(126, 214, 46, 0.13);  /* outer bloom — panel glow */
-  --accent-border:    rgba(126, 214, 46, 0.24);  /* panel border ring */
-  --accent-text:      #96e048;
+  /* Selection and focus stay neutral, even on a losing day. */
+  --accent:           var(--text-primary);
+  --accent-text:      var(--text-primary);
+  --accent-dim:       #29292d;
+  --accent-border:    #616169;
+  --accent-glow:      rgb(244 244 245 / 12%);
+  --panel-shadow:     inset 0 1px 0 rgb(255 255 255 / 5%), 0 10px 30px -14px rgb(0 0 0 / 70%);
+  --button-shadow:    inset 0 -2px 0 rgb(0 0 0 / 18%), 0 6px 16px -6px rgb(0 0 0 / 70%);
 
-  /* Chart */
-  --chart-line:       #7ed62e;
-  --chart-fill-from:  rgba(126, 214, 46, 0.22);
-  --chart-fill-to:    rgba(126, 214, 46, 0.00);
+  --price-up:         #4ade80;
+  --price-down:       #f87171;
+  --price-up-bg:      rgb(74 222 128 / 10%);
+  --price-down-bg:    rgb(248 113 113 / 10%);
+  --price-up-border:  rgb(74 222 128 / 32%);
+  --price-down-border: rgb(248 113 113 / 32%);
+  --chart-line:       var(--price-up);
 }
 
-/* ─── Red theme (negative day) ──────────────────────  */
 .theme-red {
-  --accent:           #f03a3a;
-  --accent-dim:       rgba(240, 58, 58, 0.18);
-  --accent-glow:      rgba(240, 58, 58, 0.18);
-  --accent-border:    rgba(240, 58, 58, 0.34);
-  --accent-text:      #f76868;
-
-  --chart-line:       #f03a3a;
-  --chart-fill-from:  rgba(240, 58, 58, 0.22);
-  --chart-fill-to:    rgba(240, 58, 58, 0.00);
+  --chart-line: var(--price-down);
 }
 
 /* ─── Scrollbar ─────────────────────────────────────── */
@@ -114,38 +169,39 @@ body {
   background: rgba(255, 255, 255, 0.28);
 }
 
-/* ─── Panel — unified glow system ───────────────────── */
-/*
- * The accent border + outer bloom live here, on the base .panel class.
- * Because CSS vars are swapped by .theme-red on <html>,
- * every panel everywhere in the app — Dashboard, Trade Log, Settings,
- * placeholder pages — automatically picks up the current state color.
- * No per-panel props needed for the base treatment.
- */
+/* ─── Surfaces and controls ────────────────────────── */
 .panel {
   background: var(--bg-panel);
-  border: 1px solid var(--accent-border);
+  border: 1px solid var(--border-subtle);
   border-radius: 14px;
+  box-shadow: var(--panel-shadow);
 }
 
-/*
- * panel-glow: kept for backward compat.
- */
-.panel-glow {}
-
-/*
- * panel-state: hero panels (AccountBalance, EquityChart, etc.)
- */
-.panel-state {
-  border-color: var(--accent-border);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+/* Dashboard and journal cards already have an overlaid frame. */
+.tm-dashboard .panel-state, .tm-trade-log .panel {
+  border: none;
 }
 
-/* ─── Sidebar state border ───────────────────────────── */
-/* Ties the sidebar edge into the global state color */
-.theme-red aside {
-  border-right-color: var(--accent-border);
+.tm-primary {
+  background: var(--text-primary);
+  color: var(--bg-base);
+  border: 1px solid transparent;
+  border-radius: 999px;
+  box-shadow: var(--button-shadow);
 }
+
+.tm-primary:enabled:hover { background: white; }
+.tm-primary:enabled:active { box-shadow: inset 0 1px 3px rgb(0 0 0 / 25%); }
+.tm-primary:disabled { opacity: .5; }
+
+button:focus-visible {
+  outline: 2px solid var(--text-primary);
+  outline-offset: -2px;
+}
+
+.tm-primary:focus-visible { outline-color: var(--border-strong); }
+
+input::placeholder, textarea::placeholder { color: var(--text-muted); }
 
 /* ─── Utilities ─────────────────────────────────────── */
 .accent-text { color: var(--accent-text); }

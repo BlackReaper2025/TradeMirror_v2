@@ -192,7 +192,7 @@ export function PairSelector({ value, onPairChange, collapsedContent }: PairSele
         >
           <div
             className="w-1.5 h-1.5 rounded-full shrink-0"
-            style={{ background: "var(--accent-text)" }}
+            style={{ background: "var(--verdict-color, var(--text-secondary))" }}
           />
           <div className="flex flex-col items-start leading-none gap-0.5">
             <span className="text-[13px] font-bold tracking-wide" style={{ color: "var(--text-primary)" }}>

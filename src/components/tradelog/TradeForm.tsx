@@ -820,7 +820,7 @@ export function TradeForm({ account, existingTrade, defaultDate, onClose, onSave
               <button
                 type="button"
                 onClick={() => onDuplicate({ ...values, tradeRef: "", pnl: "", exitPrice: "" })}
-                className="px-4 py-2 rounded-lg text-[12px] font-medium transition-opacity hover:opacity-70"
+                className="px-4 py-2 rounded-full text-[12px] font-medium transition-opacity hover:opacity-70"
                 style={{
                   background: "rgba(255,255,255,0.05)",
                   color: "var(--text-secondary)",
@@ -833,7 +833,7 @@ export function TradeForm({ account, existingTrade, defaultDate, onClose, onSave
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2 rounded-lg text-[12px] font-medium transition-opacity hover:opacity-70"
+              className="px-4 py-2 rounded-full text-[12px] font-medium transition-opacity hover:opacity-70"
               style={{
                 background: "rgba(255,255,255,0.08)",
                 color: "var(--text-secondary)",
@@ -847,12 +847,7 @@ export function TradeForm({ account, existingTrade, defaultDate, onClose, onSave
               form="trade-form-inner"
               disabled={saving}
               onClick={handleSubmit}
-              className="px-5 py-2 rounded-lg text-[12px] font-semibold transition-opacity hover:opacity-80 disabled:opacity-50"
-              style={{
-                background: "var(--accent-dim)",
-                color: "var(--accent-text)",
-                border: "1px solid var(--accent-border)",
-              }}
+              className="tm-primary px-5 py-2 text-[12px] font-semibold transition-colors"
             >
               {saving ? "Saving…" : isEdit ? "Save Changes" : "Save Trade"}
             </button>

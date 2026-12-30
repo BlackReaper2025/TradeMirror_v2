@@ -114,8 +114,8 @@ export function FatigueTimer() {
   return (
     <>
       <div style={{ height: "100%", display: "flex", flexDirection: "column", position: "relative" }}>
-        <div style={{ position: "absolute", inset: 0, borderRadius: "14px", padding: "1.5px", pointerEvents: "none", zIndex: 1, background: "rgba(255,255,255,0.12)", WebkitMask: "linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)", WebkitMaskComposite: "xor", maskComposite: "exclude" } as React.CSSProperties} />
-      <Panel state className="tm-fatigue-panel flex-1 flex flex-col gap-0 p-0 overflow-hidden" style={{ border: "none", borderRadius: "14px", background: "radial-gradient(ellipse at top left, rgba(255,255,255,0.07) 0%, transparent 60%), rgba(8,12,18,0.55)", backdropFilter: "blur(10px)", WebkitBackdropFilter: "blur(10px)", boxShadow: "none" } as React.CSSProperties}>
+        <div style={{ position: "absolute", inset: 0, borderRadius: "14px", padding: "1.5px", pointerEvents: "none", zIndex: 1, background: "var(--border-subtle)", WebkitMask: "linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)", WebkitMaskComposite: "xor", maskComposite: "exclude" } as React.CSSProperties} />
+      <Panel state className="tm-fatigue-panel flex-1 flex flex-col gap-0 p-0 overflow-hidden">
 
         {/* Header — label left, controls right */}
         <div
@@ -132,7 +132,7 @@ export function FatigueTimer() {
             <button
               onClick={cycleDuration}
               title="Cycle duration (60 → 90 → 120 → 180m)"
-              className="flex items-center gap-1 px-2 h-7 rounded-lg transition-colors"
+              className="flex items-center gap-1 px-2 h-7 rounded-full transition-colors"
               style={{ background: "var(--bg-panel-alt)", border: "1px solid var(--border-subtle)", color: "var(--text-secondary)" }}
               onMouseEnter={(e) => { (e.currentTarget as HTMLElement).style.borderColor = "var(--accent-border)"; (e.currentTarget as HTMLElement).style.color = "var(--accent-text)"; }}
               onMouseLeave={(e) => { (e.currentTarget as HTMLElement).style.borderColor = "var(--border-subtle)"; (e.currentTarget as HTMLElement).style.color = "var(--text-secondary)"; }}
@@ -145,7 +145,7 @@ export function FatigueTimer() {
             <button
               onClick={() => reset(durationMins)}
               title="Reset"
-              className="w-7 h-7 rounded-lg flex items-center justify-center transition-colors"
+              className="w-7 h-7 rounded-full flex items-center justify-center transition-colors"
               style={{ background: "var(--bg-panel-alt)", border: "1px solid var(--border-subtle)", color: "var(--text-secondary)" }}
               onMouseEnter={(e) => { (e.currentTarget as HTMLElement).style.color = "var(--text-primary)"; }}
               onMouseLeave={(e) => { (e.currentTarget as HTMLElement).style.color = "var(--text-secondary)"; }}
@@ -156,12 +156,12 @@ export function FatigueTimer() {
             {/* Start / Pause */}
             <button
               onClick={toggleRunning}
-              className="w-7 h-7 rounded-lg flex items-center justify-center transition-all"
+              className="w-7 h-7 rounded-full flex items-center justify-center transition-all"
               style={{
                 background: running ? "var(--accent-dim)" : "var(--accent)",
                 border: "1px solid var(--accent-border)",
                 color: running ? "var(--accent-text)" : "#000",
-                boxShadow: running ? "none" : "0 0 12px var(--accent-glow)",
+                boxShadow: running ? "none" : "var(--button-shadow)",
               }}
             >
               {running ? <Pause size={12} /> : <Play size={12} />}
@@ -199,8 +199,7 @@ export function FatigueTimer() {
                     height: `${h}%`,
                     borderRadius: 3,
                     background: active ? ringColor : "rgba(255,255,255,0.06)",
-                    boxShadow:  active ? `0 0 6px ${ringColor}55` : "none",
-                    transition: "background 0.5s ease, box-shadow 0.5s ease",
+                    transition: "background 0.5s ease",
                   }}
                 />
               );
@@ -230,16 +229,16 @@ export function FatigueTimer() {
         >
           <div
             className="max-w-md w-full mx-6 p-10 rounded-2xl text-center"
-            style={{ background: "#0d1219", border: "1px solid rgba(239,68,68,0.25)", boxShadow: "0 0 60px rgba(239,68,68,0.12)" }}
+            style={{ background: "var(--bg-panel)", border: "1px solid rgba(239,68,68,0.25)", boxShadow: "0 0 60px rgba(239,68,68,0.12)" }}
           >
             <div className="text-[48px] mb-4">⚠️</div>
-            <h2 className="text-[24px] font-bold mb-3" style={{ color: "#dce6f4" }}>
+            <h2 className="text-[24px] font-bold mb-3" style={{ color: "var(--text-primary)" }}>
               Trading Session Complete
             </h2>
-            <p className="text-[15px] leading-relaxed mb-2" style={{ color: "#8899aa" }}>
+            <p className="text-[15px] leading-relaxed mb-2" style={{ color: "var(--text-secondary)" }}>
               Your session timer has ended. Mental fatigue is a real risk.
             </p>
-            <p className="text-[14px] mb-8" style={{ color: "#64748b" }}>
+            <p className="text-[14px] mb-8" style={{ color: "var(--text-muted)" }}>
               Step away, rest, and return with a fresh perspective.
             </p>
             <div className="flex flex-col gap-3">
@@ -253,7 +252,7 @@ export function FatigueTimer() {
               <button
                 onClick={() => { store.showOverlay = false; setShowOverlay(false); }}
                 className="w-full py-3 rounded-xl font-medium text-[14px] transition-opacity hover:opacity-70"
-                style={{ color: "#374151" }}
+                style={{ color: "var(--text-secondary)" }}
               >
                 Continue anyway
               </button>

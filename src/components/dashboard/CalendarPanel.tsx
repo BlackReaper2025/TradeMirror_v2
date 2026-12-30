@@ -1,4 +1,5 @@
 // ─── CalendarPanel — full month view, Sun–Sat ─────────────────────────────────
+import { priceColor } from "../../theme/priceColor";
 import { useWorkspaceState } from "../../lib/workspace";
 import React, { useMemo } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
@@ -74,24 +75,17 @@ function fmtPnl(n: number): string {
   return `${sign}$${Math.abs(n).toLocaleString("en-US", { minimumFractionDigits: 0, maximumFractionDigits: 0 })}`;
 }
 
-function cellBg(pnl: number, isToday: boolean): string {
-  if (isToday && pnl === 0) return "rgba(255,255,255,0.02)";
-  if (pnl > 0)  return "var(--accent-dim)";
-  if (pnl < 0)  return "rgba(255,255,255,0.04)";
-  return "rgba(255,255,255,0.02)";
+function cellBg(pnl: number): string {
+  if (pnl > 0) return "var(--price-up-bg)";
+  if (pnl < 0) return "var(--price-down-bg)";
+  return "var(--bg-panel-alt)";
 }
 
 function cellBorder(pnl: number, isToday: boolean): string {
   if (isToday) return "1px solid var(--accent-border)";
-  if (pnl > 0) return "1px solid var(--accent-border)";
-  if (pnl < 0) return "1px solid rgba(255,255,255,0.08)";
+  if (pnl > 0) return "1px solid var(--price-up-border)";
+  if (pnl < 0) return "1px solid var(--price-down-border)";
   return "1px solid transparent";
-}
-
-function pnlColor(pnl: number): string {
-  if (pnl > 0) return "var(--accent-text)";
-  if (pnl < 0) return "var(--text-secondary)";
-  return "var(--text-muted)";
 }
 
 export function CalendarPanel({ calendarDays, selectedDate, onSelectDate }: Props) {
@@ -131,12 +125,12 @@ export function CalendarPanel({ calendarDays, selectedDate, onSelectDate }: Prop
     <div style={{ position: "relative", height: "100%" }}>
       <div style={{
         position: "absolute", inset: 0, borderRadius: "14px", padding: "1.5px", pointerEvents: "none", zIndex: 1,
-        background: "rgba(255,255,255,0.12)",
+        background: "var(--border-subtle)",
         WebkitMask: "linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)",
         WebkitMaskComposite: "xor",
         maskComposite: "exclude",
       } as React.CSSProperties} />
-    <Panel state className="tm-dashboard-calendar h-full flex flex-col overflow-hidden" style={{ border: "none", borderRadius: "14px", background: "radial-gradient(ellipse at top left, rgba(255,255,255,0.07) 0%, transparent 60%), rgba(8,12,18,0.55)", backdropFilter: "blur(10px)", WebkitBackdropFilter: "blur(10px)", boxShadow: "none" } as React.CSSProperties}>
+    <Panel state className="tm-dashboard-calendar h-full flex flex-col overflow-hidden">
 
       {/* ── Header ── */}
       <div className="flex items-center justify-between mb-3 shrink-0">
@@ -201,7 +195,7 @@ export function CalendarPanel({ calendarDays, selectedDate, onSelectDate }: Prop
             const holiday      = MARKET_HOLIDAYS.get(cell.date) ?? null;
 
             // Determine the natural border color for selection highlight
-            const selectedBorder = "var(--accent-border)";
+            const selectedBorder = "var(--text-primary)";
 
             const borderStyle = isSelected
               ? `2px solid ${selectedBorder}`
@@ -216,7 +210,7 @@ export function CalendarPanel({ calendarDays, selectedDate, onSelectDate }: Prop
                 onClick={() => onSelectDate(cell.date!)}
                 style={{
                   cursor:     "pointer",
-                  background: cellBg(pnl, isToday),
+                  background: cellBg(pnl),
                   border:     borderStyle,
                   padding:    "4px 5px 5px",
                   minHeight:  0,
@@ -230,7 +224,7 @@ export function CalendarPanel({ calendarDays, selectedDate, onSelectDate }: Prop
                       className="text-[13px] font-semibold"
                       style={{
                         color: isToday ? "var(--accent-text)"
-                             : hasTrades ? pnlColor(pnl)
+                             : hasTrades ? priceColor(pnl)
                              : isWeekend ? "var(--text-muted)"
                              : "var(--text-secondary)",
                       }}
@@ -251,7 +245,7 @@ export function CalendarPanel({ calendarDays, selectedDate, onSelectDate }: Prop
                     <div className="flex flex-col items-end min-w-0 leading-tight">
                       <span
                         className="text-[12px] font-semibold tabular-nums truncate"
-                        style={{ color: pnlColor(pnl) }}
+                        style={{ color: priceColor(pnl) }}
                       >
                         {fmtPnl(pnl)}
                       </span>

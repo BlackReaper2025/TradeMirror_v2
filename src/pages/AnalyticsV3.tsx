@@ -1,4 +1,5 @@
 ﻿// Analytics V3 — instrument selector, charts and indicator groups.
+import { priceColor } from "../theme/priceColor";
 import { useEffect, useId, useLayoutEffect, useRef, useState, useCallback, useMemo, memo, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -10,7 +11,7 @@ import { Maximize2, Minimize2, X, GripVertical, Settings, Bell, Camera, Info, La
   MousePointer2, Minus, ArrowUpRight, ArrowRight, Square, Type, Trash2, Eraser, Magnet, Layers, Eye, EyeOff } from "lucide-react";
 import { toPng } from "html-to-image";
 import { getSelectedAccount, getAllTradesWithJournal, addTradeImage, localDateStr, type TradeWithJournal } from "../db/queries";
-import { IndicatorFavorites, IndicatorSection, IndicatorStar, StrategyStrip } from "../components/analytics/IndicatorFavorites";
+import { IndicatorFavorites, IndicatorName, IndicatorSection, IndicatorStar, IndicatorSubtitle, IndicatorWord, StrategyStrip, useStructureRow } from "../components/analytics/IndicatorFavorites";
 import { PairSelector, ALL_ASSETS } from "../components/analytics/PairSelector";
 import { TradeTabPanel } from "../components/analytics/TradeTabPanel";
 import { plannedTradeStore } from "../lib/plannedTradeStore";
@@ -70,7 +71,7 @@ async function chartPng(target: HTMLElement): Promise<string> {
       // Browser fixtures and older native bridges only support DOM capture.
     }
   }
-  return toPng(target, { pixelRatio: 2, backgroundColor: "#0f1117" });
+  return toPng(target, { pixelRatio: 2, backgroundColor: "#121214" });
 }
 
 const economicCalendarCachePath = homeDir().then(h => join(h, ".trademirror", "economic_calendar_cache.json"));
@@ -196,40 +197,17 @@ interface TreasuryAuction {
   closingTimeCompetitive: string;
 }
 
-// ── Verdict-driven color palette ─────────────────────────────────────────────
-// Overrides CSS accent vars at the container level so every child component
-// that uses var(--accent-text / --accent-dim / --accent-border) inherits the
-// correct verdict color without any per-component changes.
-interface VerdictPalette {
-  vars:     React.CSSProperties;
-  gradient: string;
-}
+// Keep directional color on the instrument and readings, separate from toolbar selection.
+const VERDICT_COLORS = {
+  long: "var(--price-up)",
+  short: "var(--price-down)",
+  neutral: "var(--text-secondary)",
+};
 
-const VERDICT_COLORS: Record<"long" | "short" | "neutral", VerdictPalette> = {
-  long: {
-    vars: {
-      "--accent-text":   "#60a5fa",
-      "--accent-dim":    "rgba(96, 165, 250, 0.11)",
-      "--accent-border": "rgba(96, 165, 250, 0.25)",
-    } as React.CSSProperties,
-    gradient: "var(--bg-base)",
-  },
-  short: {
-    vars: {
-      "--accent-text":   "#a78bfa",
-      "--accent-dim":    "rgba(167, 139, 250, 0.10)",
-      "--accent-border": "rgba(167, 139, 250, 0.24)",
-    } as React.CSSProperties,
-    gradient: "var(--bg-base)",
-  },
-  neutral: {
-    vars: {
-      "--accent-text":   "#94a3b8",
-      "--accent-dim":    "rgba(148, 163, 184, 0.10)",
-      "--accent-border": "rgba(148, 163, 184, 0.20)",
-    } as React.CSSProperties,
-    gradient: "var(--bg-base)",
-  },
+const BIAS_STYLE = {
+  bullish: { color: "var(--price-up)", bg: "var(--price-up-bg)", border: "var(--price-up-border)" },
+  bearish: { color: "var(--price-down)", bg: "var(--price-down-bg)", border: "var(--price-down-border)" },
+  neutral: { color: "var(--text-secondary)", bg: "var(--bg-panel-alt)", border: "var(--border-medium)" },
 };
 
 // Indicator cards and their default order below the chart.
@@ -378,26 +356,19 @@ function PanelModal({ panel, onClose, badge, subtitle, subtitle2, headerActions,
           style={{ borderBottom: "1px solid var(--border-subtle)" }}
         >
           <div className="flex flex-col gap-0.5">
-            <span className="text-[13px] font-black uppercase tracking-widest" style={{ color: "var(--text-secondary)" }}>
-              {panel.label}
-            </span>
+            <IndicatorName label={panel.label} className="tm-indicator-heading text-[13px] font-black uppercase tracking-widest"
+              style={{ color: "var(--text-secondary)" }} />
             {!NO_SUB_IDS.has(panel.id) && (
-              <span className="text-[10px]" style={{ color: "var(--text-muted)" }}>
-                {panel.sub}
-              </span>
+              <IndicatorName label={panel.sub} className="text-[10px]" style={{ color: "var(--text-muted)" }} />
             )}
           </div>
           {(subtitle || subtitle2) && (
             <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none gap-0.5">
               {subtitle && (
-                <span className="text-[12px] font-semibold" style={{ color: "var(--text-primary)" }}>
-                  {subtitle}
-                </span>
+                <IndicatorName label={subtitle} className="tm-indicator-heading text-[12px] font-semibold" style={{ color: "var(--text-primary)" }} />
               )}
               {subtitle2 && (
-                <span className="text-[10px] font-medium" style={{ color: "var(--text-muted)" }}>
-                  {subtitle2}
-                </span>
+                <IndicatorName label={subtitle2} className="text-[10px] font-medium" style={{ color: "var(--text-muted)" }} />
               )}
             </div>
           )}
@@ -1685,7 +1656,7 @@ class DrawingRenderer {
           if (selected && d.kind === "rectangle" && b) {
             const handles = rectHandlePositions(a, b);
             ctx.fillStyle = "#eab308";
-            ctx.strokeStyle = "#0f1117";
+            ctx.strokeStyle = "#121214";
             ctx.lineWidth = 1 * vr;
             const s = 3 * vr;
             for (const key of ["top", "bottom", "left", "right"] as const) {
@@ -3288,9 +3259,7 @@ function computeMarketSessionBoxes(
 // this reuses TimeRangeBoxPrimitive well for).
 const PIVOT_COLOR = "#f59e0b";
 
-// Candle color schemes — "default" is this app's own blue/purple up/down
-// convention (used elsewhere for price/change coloring too); "tradingview"
-// is the classic green/red TradingView ships with by default.
+// Preserve the optional Blue / Purple chart palette. New charts start in Green / Red.
 const CANDLE_COLOR_SCHEMES = {
   default:     { up: "#60a5fa", down: "#a78bfa" },
   tradingview: { up: "#22c55e", down: "#ef4444" },
@@ -3562,6 +3531,11 @@ class WatermarkPrimitive {
 
 // ─── Chart toolbar dropdowns ───────────────────────────────────────────────
 
+// Keep intrinsic sizing in the system font while rendering the label in Geist.
+function ToolbarLabel({ children, className = "" }: { children: string; className?: string }) {
+  return <span className={`tm-tool-label ${className}`} data-label={children}><bdi>{children}</bdi></span>;
+}
+
 function OverlayMenu({ label, shortLabel, selected, disabled, children }: {
   label: string; shortLabel: string; selected: string[]; disabled: boolean;
   children: React.ReactNode | ((dismiss: () => void) => React.ReactNode);
@@ -3629,7 +3603,9 @@ function OverlayMenu({ label, shortLabel, selected, disabled, children }: {
         onClick={() => setOpen(v => !v)}
         onContextMenu={e => { e.preventDefault(); setOpen(v => !v); }}
       >
-        <span>{label}</span><span className="tm-overlay-short">{shortLabel}</span>
+        <ToolbarLabel>{label}</ToolbarLabel>
+        <ToolbarLabel className="tm-overlay-short">{shortLabel}</ToolbarLabel>
+        {shortLabel === "Lines" && <ToolbarLabel className="tm-overlay-tiny">TL</ToolbarLabel>}
         {selected.length > 0 && (
           <span id={id + "-active"} className="tm-overlay-active">{selected.join(" ")}</span>
         )}
@@ -3860,9 +3836,7 @@ function PriceHistoryChart({
   // entry/SL/TP price lines, same mechanism as the live last-price line.
   const [openTrades, setOpenTrades] = useState<TradeWithJournal[]>([]);
 
-  // Candle color scheme — "default" is this app's existing blue/purple
-  // up/down scheme; "tradingview" is the classic green/red TradingView
-  // ships with out of the box. Read via a ref inside createSeries (which
+  // Read the selected candle palette via a ref inside createSeries (which
   // can otherwise hold a stale closure across renders) so switching the
   // view mode back to "candles" later still honors the current choice.
   const [candleColorScheme, setCandleColorScheme] = useState<"default" | "tradingview">(initialChartView?.candleColorScheme ?? "tradingview");
@@ -5221,8 +5195,8 @@ function PriceHistoryChart({
     } else {
       const s = chart.addSeries(AreaSeries, {
         ...options,
-        lineColor: "#60a5fa", lineWidth: 2,
-        topColor: "rgba(96,165,250,0.18)", bottomColor: "rgba(96,165,250,0)",
+        lineColor: "#f4f4f5", lineWidth: 2,
+        topColor: "rgba(244,244,245,0.14)", bottomColor: "rgba(244,244,245,0)",
       });
       seriesRef.current = s;
     }
@@ -5309,17 +5283,17 @@ function PriceHistoryChart({
     const chart = createChart(containerRef.current, {
       height: 480,
       layout: {
-        background: { type: ColorType.Solid, color: "#0f1117" }, textColor: "#94a3b8", fontSize: 11,
-        panes: { enableResize: true, separatorColor: "#293142", separatorHoverColor: "#64748b" },
+        background: { type: ColorType.Solid, color: "#121214" }, textColor: "#a1a1aa", fontSize: 11,
+        panes: { enableResize: true, separatorColor: "#3a3a40", separatorHoverColor: "#8b8b94" },
       },
-      grid: { vertLines: { color: "rgba(148,163,184,0.06)" }, horzLines: { color: "rgba(148,163,184,0.06)" } },
+      grid: { vertLines: { color: "rgba(244,244,245,0.045)" }, horzLines: { color: "rgba(244,244,245,0.045)" } },
       crosshair: { mode: CrosshairMode.Normal },
       timeScale: {
-        borderColor: "rgba(148,163,184,0.15)", timeVisible: true, secondsVisible: false,
+        borderColor: "#26262b", timeVisible: true, secondsVisible: false,
         lockVisibleTimeRangeOnResize: true, tickMarkFormatter: formatNyTickMark,
       },
       localization: { timeFormatter: formatNyCrosshairTime },
-      rightPriceScale: { borderColor: "rgba(148,163,184,0.15)", scaleMargins: { top: 0.08, bottom: 0.08 } },
+      rightPriceScale: { borderColor: "#26262b", scaleMargins: { top: 0.08, bottom: 0.08 } },
     });
     // Switching line/candle mode briefly removes the price series. Keep
     // pane zero even when RSI is the only other enabled study.
@@ -6025,7 +5999,7 @@ function PriceHistoryChart({
         width: 22, height: 22, padding: 0, flexShrink: 0,
         background: showSnapshotPicker ? "var(--accent-dim)" : "var(--bg-panel-alt)",
         border:     showSnapshotPicker ? "1px solid var(--accent-border)" : "1px solid var(--border-medium)",
-        borderRadius: 8, color: showSnapshotPicker ? "var(--accent-text)" : "var(--text-secondary)", cursor: "pointer",
+        borderRadius: 999, color: showSnapshotPicker ? "var(--accent-text)" : "var(--text-secondary)", cursor: "pointer",
       }}
     >
       <Camera size={12} />
@@ -6044,7 +6018,7 @@ function PriceHistoryChart({
         display: "flex", alignItems: "center", justifyContent: "center",
         width: 22, height: 22, padding: 0, flexShrink: 0,
         background: "var(--bg-panel-alt)", border: "1px solid var(--border-medium)",
-        borderRadius: 8, color: "var(--text-secondary)", cursor: "pointer",
+        borderRadius: 999, color: "var(--text-secondary)", cursor: "pointer",
       }}
     >
       {allPanelsCollapsed ? <Maximize2 size={12} /> : <Minimize2 size={12} />}
@@ -6151,10 +6125,10 @@ function PriceHistoryChart({
               background: activeInds.has("reversal") ? "var(--accent-dim)"    : "var(--bg-panel-alt)",
               border:     activeInds.has("reversal") ? "1px solid var(--accent-border)" : "1px solid var(--border-medium)",
               color:      activeInds.has("reversal") ? "var(--accent-text)"   : "var(--text-secondary)",
-              borderRadius: 8, cursor: "pointer",
+              borderRadius: 999, cursor: "pointer",
             }}
           >
-            <span>Reversal</span><ArrowDownUp size={12} />
+            <ToolbarLabel>Reversal</ToolbarLabel><ArrowDownUp size={12} />
           </button>
           {showReversalSettings && reversalSettingsPos && createPortal(
             <div ref={reversalSettingsPopoverRef} style={{
@@ -6348,10 +6322,10 @@ function PriceHistoryChart({
               background: activeInds.has("session8am") ? "var(--accent-dim)"    : "var(--bg-panel-alt)",
               border:     activeInds.has("session8am") ? "1px solid var(--accent-border)" : "1px solid var(--border-medium)",
               color:      activeInds.has("session8am") ? "var(--accent-text)"   : "var(--text-secondary)",
-              borderRadius: 8, cursor: "pointer",
+              borderRadius: 999, cursor: "pointer",
             }}
           >
-            <span>ORB</span><ArrowUpFromLine size={12} />
+            <ToolbarLabel>ORB</ToolbarLabel><ArrowUpFromLine size={12} />
           </button>
           {showOrbSettings && orbSettingsPos && createPortal(
             <div ref={orbSettingsPopoverRef} style={{
@@ -6404,10 +6378,10 @@ function PriceHistoryChart({
                 background: showSessions ? "var(--accent-dim)"    : "var(--bg-panel-alt)",
                 border:     showSessions ? "1px solid var(--accent-border)" : "1px solid var(--border-medium)",
                 color:      showSessions ? "var(--accent-text)"   : "var(--text-secondary)",
-                borderRadius: 8, cursor: "pointer",
+                borderRadius: 999, cursor: "pointer",
               }}
             >
-              <span>Sessions</span><Clock3 size={12} />
+              <ToolbarLabel>Sessions</ToolbarLabel><Clock3 size={12} />
             </button>
             {showSessionSettings && sessionSettingsPos && createPortal(
               <div ref={sessionSettingsPopoverRef} style={{
@@ -6482,10 +6456,10 @@ function PriceHistoryChart({
               background: activeInds.has("pivots") ? "var(--accent-dim)"    : "var(--bg-panel-alt)",
               border:     activeInds.has("pivots") ? "1px solid var(--accent-border)" : "1px solid var(--border-medium)",
               color:      activeInds.has("pivots") ? "var(--accent-text)"   : "var(--text-secondary)",
-              borderRadius: 8, cursor: "pointer",
+              borderRadius: 999, cursor: "pointer",
             }}
           >
-            <span>Pivots</span><SeparatorHorizontal size={12} />
+            <ToolbarLabel>Pivots</ToolbarLabel><SeparatorHorizontal size={12} />
           </button>
           {showPivotSettings && pivotSettingsPos && createPortal(
             <div ref={pivotSettingsPopoverRef} style={{
@@ -6537,10 +6511,10 @@ function PriceHistoryChart({
               background: showNews ? "var(--accent-dim)"    : "var(--bg-panel-alt)",
               border:     showNews ? "1px solid var(--accent-border)" : "1px solid var(--border-medium)",
               color:      showNews ? "var(--accent-text)"   : "var(--text-secondary)",
-              borderRadius: 8, cursor: "pointer",
+              borderRadius: 999, cursor: "pointer",
             }}
           >
-            <span>News</span><Newspaper size={12} />
+            <ToolbarLabel>News</ToolbarLabel><Newspaper size={12} />
           </button>
           {showNewsSettings && newsSettingsPos && createPortal(
             <div ref={newsSettingsPopoverRef} style={{
@@ -6657,10 +6631,10 @@ function PriceHistoryChart({
                 background: anyActive ? "var(--accent-dim)"    : "var(--bg-panel-alt)",
                 border:     anyActive ? "1px solid var(--accent-border)" : "1px solid var(--border-medium)",
                 color:      anyActive ? "var(--accent-text)"   : "var(--text-secondary)",
-                borderRadius: 8, cursor: "pointer",
+                borderRadius: 999, cursor: "pointer",
               }}
             >
-              <span>Indicators</span><ChartNoAxesCombined size={12} />
+              <ToolbarLabel>Indicators</ToolbarLabel><ChartNoAxesCombined size={12} />
             </button>
             {showIndPanel && indPanelPos && createPortal(
               <div ref={indPanelPopoverRef} style={{
@@ -6688,7 +6662,7 @@ function PriceHistoryChart({
                         background: on ? color : "transparent",
                         display: "flex", alignItems: "center", justifyContent: "center",
                       }}>
-                        {on && <span style={{ width: 6, height: 6, borderRadius: 1, background: "#0f1117" }} />}
+                        {on && <span style={{ width: 6, height: 6, borderRadius: 1, background: "#121214" }} />}
                       </span>
                       {/* colour line preview */}
                       <span style={{ width: 18, height: 2, background: color, borderRadius: 1, flexShrink: 0 }} />
@@ -6716,10 +6690,10 @@ function PriceHistoryChart({
             title="Click to toggle candles/line, right-click for settings"
             style={{
               background: "var(--bg-panel-alt)", border: "1px solid var(--border-medium)",
-              borderRadius: 8, color: "var(--text-secondary)", cursor: "pointer",
+              borderRadius: 999, color: "var(--text-secondary)", cursor: "pointer",
             }}
           >
-            <span>{viewMode}</span>{viewMode === "candles" ? <ChartCandlestick size={12} /> : <ChartLine size={12} />}
+            <ToolbarLabel>{viewMode}</ToolbarLabel>{viewMode === "candles" ? <ChartCandlestick size={12} /> : <ChartLine size={12} />}
           </button>
           {showCandleSettings && candleSettingsPos && createPortal(
             <div ref={candleSettingsPopoverRef} style={{
@@ -6882,14 +6856,13 @@ function PriceHistoryChart({
             </span>
             {latestRow && (() => {
               const display = livePrice ?? latestRow.close;
-              const isUp = display >= latestRow.open;
               const pct = (latestRow.close - latestRow.open) / latestRow.open * 100;
               return (
                 <>
-                  <span style={{ fontSize: 18, lineHeight: 1, fontWeight: 700, fontVariantNumeric: "tabular-nums", color: isUp ? "#60a5fa" : "#a78bfa", whiteSpace: "nowrap" }}>
+                  <span style={{ fontSize: 18, lineHeight: 1, fontWeight: 700, fontVariantNumeric: "tabular-nums", color: priceColor(display, latestRow.open), whiteSpace: "nowrap" }}>
                     {formatPrice(display, decimalsForPair(pair, display))}
                   </span>
-                  <span style={{ fontSize: 10, lineHeight: 1, fontWeight: 600, fontVariantNumeric: "tabular-nums", color: pct >= 0 ? "#60a5fa" : "#a78bfa", whiteSpace: "nowrap" }}>
+                  <span style={{ fontSize: 10, lineHeight: 1, fontWeight: 600, fontVariantNumeric: "tabular-nums", color: priceColor(pct), whiteSpace: "nowrap" }}>
                     {pct >= 0 ? "+" : ""}{pct.toFixed(3)}%
                   </span>
                 </>
@@ -6913,7 +6886,7 @@ function PriceHistoryChart({
                 width: 22, height: 22, padding: 0, flexShrink: 0,
                 background: quadLocked ? "var(--accent-dim)" : "var(--bg-panel-alt)",
                 border:     quadLocked ? "1px solid var(--accent-border)" : "1px solid var(--border-medium)",
-                borderRadius: 8, color: quadLocked ? "var(--accent-text)" : "var(--text-secondary)", cursor: "pointer",
+                borderRadius: 999, color: quadLocked ? "var(--accent-text)" : "var(--text-secondary)", cursor: "pointer",
               }}
             >
               {quadLocked ? <Lock size={12} /> : <Unlock size={12} />}
@@ -6945,7 +6918,7 @@ function PriceHistoryChart({
                 width: 22, height: 22, padding: 0, flexShrink: 0,
                 background: quadView ? "var(--accent-dim)" : "var(--bg-panel-alt)",
                 border:     quadView ? "1px solid var(--accent-border)" : "1px solid var(--border-medium)",
-                borderRadius: 8, color: quadView ? "var(--accent-text)" : "var(--text-secondary)", cursor: "pointer",
+                borderRadius: 999, color: quadView ? "var(--accent-text)" : "var(--text-secondary)", cursor: "pointer",
               }}
             >
               <LayoutGrid size={12} />
@@ -7132,7 +7105,7 @@ function PriceHistoryChart({
           const dec = decimalsForPair(pairRef.current, bar.close);
           const up = bar.close >= bar.open;
           const { up: upColor, down: downColor } = CANDLE_COLOR_SCHEMES[candleColorScheme];
-          const color = up ? upColor : downColor;
+          const color = bar.close === bar.open ? "var(--text-secondary)" : up ? upColor : downColor;
           const chgAbs = bar.close - bar.open;
           const chgPct = bar.open !== 0 ? (chgAbs / bar.open) * 100 : 0;
           return (
@@ -7237,10 +7210,10 @@ function PricePanelBodyImpl({ rows, expanded }: { rows: SheetRow[]; expanded?: b
             <div className={cell} style={{ color: grey }}>{r.open.toFixed(4)}</div>
             <div className={cell} style={{ color: grey }}>{r.high.toFixed(4)}</div>
             <div className={cell} style={{ color: grey }}>{r.low.toFixed(4)}</div>
-            <div className={cell} style={{ color: i === 0 ? grey : r.close > rows[i-1].close ? "#60a5fa" : r.close < rows[i-1].close ? "#a78bfa" : grey }}>{r.close.toFixed(4)}</div>
+            <div className={cell} style={{ color: i === 0 ? grey : priceColor(r.close, rows[i-1].close) }}>{r.close.toFixed(4)}</div>
             <VLine />
             {(() => { const chg = (r.close - r.open) / r.open * 100; return (
-              <div className={cell} style={{ color: chg >= 0 ? "#60a5fa" : "#a78bfa" }}>{chg.toFixed(2)}%</div>
+              <div className={cell} style={{ color: priceColor(chg) }}>{chg.toFixed(2)}%</div>
             ); })()}
             <VLine />
             <div className={cell} style={{ color: grey }}>{body.toFixed(1)}</div>
@@ -7459,7 +7432,7 @@ function MacdPanelBodyImpl({ pair, indicatorTf, expanded }: { pair: string; indi
             {showHist && (
               <Bar dataKey="histogram" name="Histogram" isAnimationActive={false}>
                 {data.map((d, i) => (
-                  <Cell key={i} fill={d.histogram >= 0 ? "rgba(96,165,250,0.7)" : "rgba(167,139,250,0.7)"} />
+                  <Cell key={i} fill={d.histogram >= 0 ? "rgba(74,222,128,0.7)" : "rgba(248,113,113,0.7)"} />
                 ))}
               </Bar>
             )}
@@ -7487,7 +7460,7 @@ function MacdPanelBodyImpl({ pair, indicatorTf, expanded }: { pair: string; indi
       {expanded && (
         <div className="shrink-0 flex" style={{ borderTop: "1px solid var(--border-subtle)", background: "rgba(255,255,255,0.015)" }}>
           {[
-            { color: "#60a5fa", name: "Histogram", body: "The difference between the MACD line and the Signal line, plotted as bars. Green bars mean MACD is above Signal (bullish momentum); red bars mean MACD is below Signal (bearish momentum). Growing bars signal accelerating momentum; shrinking bars warn of a slowdown or reversal. The histogram turns before the lines cross, making it a leading indicator of momentum shifts." },
+            { color: "#4ade80", name: "Histogram", body: "The difference between the MACD line and the Signal line, plotted as bars. Green bars mean MACD is above Signal (bullish momentum); red bars mean MACD is below Signal (bearish momentum). Growing bars signal accelerating momentum; shrinking bars warn of a slowdown or reversal. The histogram turns before the lines cross, making it a leading indicator of momentum shifts." },
             { color: "#60a5fa", name: "MACD Line", body: "Calculated as EMA(12) minus EMA(26). It measures the difference between two exponential moving averages of price. When MACD is positive, the short-term average is above the long-term — a bullish condition. When negative, bearish. Crossovers of the zero line are used as trend-change signals, though they lag price action." },
             { color: "#f59e0b", name: "Signal Line", body: "A 9-period EMA of the MACD line itself. It acts as a trigger: when MACD crosses above the Signal line, it generates a buy signal; when it crosses below, a sell signal. The Signal line smooths the MACD and reduces noise. Crossovers in extreme territory (far from zero) are considered more reliable than those near zero." },
           ].map((item, i, arr) => (
@@ -8606,8 +8579,7 @@ function MaPanelBodyImpl({ pair, indicatorTf, expanded }: { pair: string; indica
           return (
             <svg style={{ position: "absolute", inset: 0, width: "100%", height: "100%", pointerEvents: "none", overflow: "visible" }}>
               {data.map(d => {
-                const bull  = d.close >= d.open;
-                const color = bull ? "#60a5fa" : "#a78bfa";
+                const color = priceColor(d.close, d.open);
                 const cx    = xPx(d.idx);
                 const oY    = yPx(d.open);
                 const cY    = yPx(d.close);
@@ -9141,8 +9113,7 @@ function IchiPanelBodyImpl({ rows, expanded }: { rows: SheetRow[]; expanded?: bo
               {senkouAPath && <path d={senkouAPath} fill="none" stroke="#60a5fa" strokeWidth={senkouW} strokeDasharray="3 2" /> }
               {showClose && showCandles && data.map(d => {
                 if (d.open == null || d.high == null || d.low == null || d.close == null) return null;
-                const bull    = d.close >= d.open;
-                const color   = bull ? "#60a5fa" : "#a78bfa";
+                const color = priceColor(d.close, d.open);
                 const cx      = xPx(d.idx);
                 const bodyTop = yPx(Math.max(d.open, d.close));
                 const bodyBot = yPx(Math.min(d.open, d.close));
@@ -9150,7 +9121,7 @@ function IchiPanelBodyImpl({ rows, expanded }: { rows: SheetRow[]; expanded?: bo
                 return (
                   <g key={`c${d.idx}`}>
                     <line x1={cx} x2={cx} y1={yPx(d.high)} y2={yPx(d.low)} stroke={color} strokeWidth={1} opacity={0.7} />
-                    <rect x={cx - candleW / 2} y={bodyTop} width={candleW} height={bodyH} fill={bull ? "#60a5fa" : "#a78bfa"} stroke={color} strokeWidth={1} />
+                    <rect x={cx - candleW / 2} y={bodyTop} width={candleW} height={bodyH} fill={color} stroke={color} strokeWidth={1} />
                   </g>
                 );
               })}
@@ -9324,7 +9295,7 @@ function SessionPanelBodyImpl({ rows, expanded }: { rows: SheetRow[]; expanded?:
                 const d = payload[0].payload as typeof data[0];
                 return (
                   <div className="rounded-lg px-3 py-2 text-[10px]" style={{ background: "var(--bg-panel)", border: "1px solid var(--border-medium)", color: "var(--text-secondary)" }}>
-                    <div className="font-bold mb-1" style={{ color: d.bullish ? "#60a5fa" : "#a78bfa" }}>
+                    <div className="font-bold mb-1" style={{ color: d.bullish ? "#4ade80" : "#f87171" }}>
                       {d.pctChange >= 0 ? "+" : ""}{d.pctChange.toFixed(3)}%
                     </div>
                     <div>Range: {d.rangePips} pips</div>
@@ -9338,7 +9309,7 @@ function SessionPanelBodyImpl({ rows, expanded }: { rows: SheetRow[]; expanded?:
             <Bar dataKey="pctChange" isAnimationActive={false} radius={[2, 2, 0, 0]}>
               {data.map((d, i) => (
                 <Cell key={i}
-                  fill={d.bullish ? "rgba(96,165,250,0.80)" : "rgba(167,139,250,0.80)"}
+                  fill={d.bullish ? "rgba(74,222,128,0.80)" : "rgba(248,113,113,0.80)"}
                   stroke={d.insideBar ? "#f59e0b" : "none"}
                   strokeWidth={d.insideBar ? 1.5 : 0}
                 />
@@ -9356,8 +9327,8 @@ function SessionPanelBodyImpl({ rows, expanded }: { rows: SheetRow[]; expanded?:
       {expanded && (
         <div className="shrink-0 flex" style={{ borderTop: "1px solid var(--border-subtle)", background: "rgba(255,255,255,0.015)" }}>
           {[
-            { color: "#60a5fa",               name: "% Change",    body: "Session return from prior close to current close. Positive = bullish session; negative = bearish." },
-            { color: "#60a5fa",               name: "Range (pips)",body: "(High − Low) × 10,000. Total session volatility in pips. A wide range vs recent average indicates a high-conviction session; a narrow range signals consolidation or indecision." },
+            { color: "#4ade80",               name: "% Change",    body: "Session return from prior close to current close. Positive = bullish session; negative = bearish." },
+            { color: "#4ade80",               name: "Range (pips)",body: "(High − Low) × 10,000. Total session volatility in pips. A wide range vs recent average indicates a high-conviction session; a narrow range signals consolidation or indecision." },
             { color: "rgba(255,255,255,0.7)", name: "Body Fill %", body: "|Close − Open| ÷ (High − Low) × 100. What fraction of the total range was captured by the candle body. High fill = directional conviction; low fill = wick-dominated indecision." },
             { color: "#f59e0b",               name: "Inside Bar",  body: "Today's high is below yesterday's high AND today's low is above yesterday's low — the full session is 'inside' the prior bar. Signals volatility contraction. Breakouts above the high or below the low are common entry triggers. Highlighted in amber on the chart." },
           ].map((item, i, arr) => (
@@ -9605,7 +9576,7 @@ function AvgPricePanelBodyImpl({ pair, indicatorTf, expanded }: { pair: string; 
                   <div className="rounded-lg px-3 py-2 text-[10px]" style={{ background: "var(--bg-panel)", border: "1px solid var(--border-medium)", color: "var(--text-secondary)" }}>
                     <div className="font-bold mb-1" style={{ color: "rgba(255,255,255,0.85)" }}>{d.close.toFixed(4)}</div>
                     <div style={{ color: "#f59e0b" }}>Avg Price: {d.avgPrice.toFixed(4)}</div>
-                    <div style={{ color: d.avgDelta >= 0 ? "#60a5fa" : "#a78bfa" }}>
+                    <div style={{ color: priceColor(d.avgDelta) }}>
                       Avg Δ: {d.avgDelta >= 0 ? "+" : ""}{d.avgDelta.toFixed(1)} pips/day
                     </div>
                   </div>
@@ -9755,7 +9726,7 @@ function RocPanelBodyImpl({ pair, indicatorTf, expanded }: { pair: string; indic
                 const d = payload[0].payload as typeof data[0];
                 return (
                   <div className="rounded-lg px-3 py-2 text-[10px]" style={{ background: "var(--bg-panel)", border: "1px solid var(--border-medium)", color: "var(--text-secondary)" }}>
-                    <div style={{ color: d.roc5 >= 0 ? "#60a5fa" : "#a78bfa" }}>
+                    <div style={{ color: priceColor(d.roc5) }}>
                       ROC(5): {d.roc5 >= 0 ? "+" : ""}{d.roc5.toFixed(3)}%
                     </div>
                   </div>
@@ -9777,8 +9748,8 @@ function RocPanelBodyImpl({ pair, indicatorTf, expanded }: { pair: string; indic
         <div className="shrink-0 flex" style={{ borderTop: "1px solid var(--border-subtle)", background: "rgba(255,255,255,0.015)" }}>
           {[
             { color: "#a78bfa", name: "ROC(5)",           body: "Rate of Change over 5 sessions: (Close − Close[5]) ÷ Close[5] × 100. Measures the net percentage gain or loss over exactly one trading week. Positive = net bullish week; negative = net bearish. Accelerating ROC in the direction of the trend confirms momentum; decelerating ROC warns of fatigue. Extreme readings signal overextension." },
-            { color: "#60a5fa", name: "Above Zero",        body: "ROC above zero means this week's close is higher than the close five sessions ago — net buying pressure over the look-back window. The magnitude matters: readings above +0.5% indicate meaningful upside momentum. Readings approaching the 20-session peak rate suggest the move is maturing." },
-            { color: "#a78bfa", name: "Below Zero",        body: "ROC below zero means this week's close is lower than the close five sessions ago — net selling pressure. Readings below −0.5% indicate meaningful downside momentum. Watch for ROC divergence: if price makes a new low but ROC fails to confirm, bearish momentum may be fading." },
+            { color: "#4ade80", name: "Above Zero",        body: "ROC above zero means this week's close is higher than the close five sessions ago — net buying pressure over the look-back window. The magnitude matters: readings above +0.5% indicate meaningful upside momentum. Readings approaching the 20-session peak rate suggest the move is maturing." },
+            { color: "#f87171", name: "Below Zero",        body: "ROC below zero means this week's close is lower than the close five sessions ago — net selling pressure. Readings below −0.5% indicate meaningful downside momentum. Watch for ROC divergence: if price makes a new low but ROC fails to confirm, bearish momentum may be fading." },
           ].map((item, i, arr) => (
             <div key={item.name} className="flex-1 flex flex-col gap-1 px-3 py-2.5" style={{ borderRight: i < arr.length - 1 ? "1px solid var(--border-subtle)" : undefined }}>
               <div className="flex items-center gap-1.5">
@@ -10957,8 +10928,7 @@ function MarketStructurePanelBodyImpl({ pair, indicatorTf, expanded }: { pair: s
               })()}
               {/* Candles */}
               {data.map(d => {
-                const bull    = d.close >= d.open;
-                const color   = bull ? "#60a5fa" : "#a78bfa";
+                const color = priceColor(d.close, d.open);
                 const cx      = xPx(d.idx);
                 const bodyTop = Math.min(yPx(d.open), yPx(d.close));
                 const bodyH   = Math.max(1, Math.abs(yPx(d.close) - yPx(d.open)));
@@ -11273,8 +11243,7 @@ function VolatilityPanelBodyImpl({ pair, indicatorTf, expanded }: { pair: string
           return (
             <svg style={{ position: "absolute", inset: 0, width: "100%", height: "100%", pointerEvents: "none", overflow: "visible" }}>
               {data.map(d => {
-                const bull  = d.close >= d.open;
-                const color = bull ? "#60a5fa" : "#a78bfa";
+                const color = priceColor(d.close, d.open);
                 const cx    = xPx(d.idx);
                 const oY    = yPx(d.open);
                 const cY    = yPx(d.close);
@@ -12011,8 +11980,7 @@ function PivotPanelBodyImpl({ rows, expanded }: { rows: SheetRow[]; expanded?: b
           return (
             <svg style={{ position: "absolute", inset: 0, width: "100%", height: "100%", pointerEvents: "none", overflow: "visible" }}>
               {data.map(d => {
-                const bull  = d.close >= d.open;
-                const color = bull ? "#60a5fa" : "#a78bfa";
+                const color = priceColor(d.close, d.open);
                 const cx    = xPx(d.idx);
                 const oY    = yPx(d.open);
                 const cY    = yPx(d.close);
@@ -12232,7 +12200,7 @@ function VolumePanelBodyImpl({ pair, indicatorTf, expanded }: { pair: string; in
                 const ratio = d.sma > 0 ? d.volume / d.sma : 1;
                 return (
                   <div className="rounded-lg px-3 py-2 text-[10px]" style={{ background: "var(--bg-panel)", border: "1px solid var(--border-medium)", color: "var(--text-secondary)" }}>
-                    <div className="font-bold mb-1" style={{ color: d.bullish ? "#60a5fa" : "#a78bfa" }}>{fmt(d.volume)}</div>
+                    <div className="font-bold mb-1" style={{ color: d.bullish ? "#4ade80" : "#f87171" }}>{fmt(d.volume)}</div>
                     <div>SMA(20): {fmt(d.sma)}</div>
                     <div>Ratio: {ratio.toFixed(2)}×</div>
                   </div>
@@ -12242,7 +12210,7 @@ function VolumePanelBodyImpl({ pair, indicatorTf, expanded }: { pair: string; in
             {showVol && (
               <Bar dataKey="volume" isAnimationActive={false} radius={[2, 2, 0, 0]}>
                 {data.map((d, i) => (
-                  <Cell key={i} fill={d.bullish ? "rgba(96,165,250,0.75)" : "rgba(167,139,250,0.75)"} />
+                  <Cell key={i} fill={d.bullish ? "rgba(74,222,128,0.75)" : "rgba(248,113,113,0.75)"} />
                 ))}
               </Bar>
             )}
@@ -12259,8 +12227,8 @@ function VolumePanelBodyImpl({ pair, indicatorTf, expanded }: { pair: string; in
       {expanded && (
         <div className="shrink-0 flex" style={{ borderTop: "1px solid var(--border-subtle)", background: "rgba(255,255,255,0.015)" }}>
           {[
-            { color: "#60a5fa", name: "Volume (Bull)", body: "Volume on sessions where close ≥ open. Green bars signal buying-side participation. High bullish volume confirms upside moves and indicates institutional demand behind the advance." },
-            { color: "#a78bfa", name: "Volume (Bear)", body: "Volume on sessions where close < open. Red bars signal selling-side participation. High bearish volume on declining sessions confirms distribution and downside conviction from larger players." },
+            { color: "#4ade80", name: "Volume (Bull)", body: "Volume on sessions where close ≥ open. Green bars signal buying-side participation. High bullish volume confirms upside moves and indicates institutional demand behind the advance." },
+            { color: "#f87171", name: "Volume (Bear)", body: "Volume on sessions where close < open. Red bars signal selling-side participation. High bearish volume on declining sessions confirms distribution and downside conviction from larger players." },
             { color: "#f59e0b", name: "Vol SMA(20)",   body: "20-session simple moving average of volume — the baseline for measuring whether participation is elevated or suppressed. Volume significantly above this line amplifies the significance of the concurrent price move; volume below it suggests low-conviction conditions." },
           ].map((item, i, arr) => (
             <div key={item.name} className="flex-1 flex flex-col gap-1 px-3 py-2.5" style={{ borderRight: i < arr.length - 1 ? "1px solid var(--border-subtle)" : undefined }}>
@@ -12443,8 +12411,7 @@ function KeltPanelBodyImpl({ pair, indicatorTf, expanded }: { pair: string; indi
           return (
             <svg style={{ position: "absolute", inset: 0, width: "100%", height: "100%", pointerEvents: "none", overflow: "visible" }}>
               {data.map(d => {
-                const bull  = d.close >= d.open;
-                const color = bull ? "#60a5fa" : "#a78bfa";
+                const color = priceColor(d.close, d.open);
                 const cx    = xPx(d.idx);
                 const oY    = yPx(d.open);
                 const cY    = yPx(d.close);
@@ -13227,8 +13194,7 @@ function RegimePanelBodyImpl({ pair, indicatorTf, expanded, showCandles, onToggl
           return (
             <svg style={{ position: "absolute", inset: 0, width: "100%", height: "100%", pointerEvents: "none", overflow: "visible" }}>
               {data.map(d => {
-                const bull    = d.close >= d.open;
-                const color   = bull ? "#60a5fa" : "#a78bfa";
+                const color = priceColor(d.close, d.open);
                 const cx      = xPx(d.idx);
                 const bodyTop = Math.min(yPx(d.open), yPx(d.close));
                 const bodyH   = Math.max(1, Math.abs(yPx(d.close) - yPx(d.open)));
@@ -13312,8 +13278,8 @@ function CandleContextPanelBodyImpl({ pair, indicatorTf, expanded }: { pair: str
   const patterns = detectCandlePatterns(rows.slice(-12));
   const pipFactor = pair.includes("JPY") ? 100 : 10000;
 
-  const BULL = "#60a5fa";
-  const BEAR = "#a78bfa";
+  const BULL = "#4ade80";
+  const BEAR = "#f87171";
   const biasColor = (b: string) => b === "bullish" ? BULL : BEAR;
   const tierColor = (t: number) => t === 1 ? "#fbbf24" : t === 2 ? "#60a5fa" : "#94a3b8";
 
@@ -13335,9 +13301,7 @@ function CandleContextPanelBodyImpl({ pair, indicatorTf, expanded }: { pair: str
     <svg viewBox={`0 0 ${VB_W} ${VB_H}`} preserveAspectRatio="none"
       style={{ display: "block", width: "100%", height: "100%" }}>
       {candles.map((c, i) => {
-        const isBullC  = c.close >= c.open;
-        const color    = isBullC ? BULL : BEAR;
-        const fillRgba = isBullC ? "#60a5fa" : "#a78bfa";
+        const color    = priceColor(c.close, c.open);
         const cx       = SLOT * i + SLOT / 2;
         const oY = yPx(c.open);
         const cY = yPx(c.close);
@@ -13350,7 +13314,7 @@ function CandleContextPanelBodyImpl({ pair, indicatorTf, expanded }: { pair: str
           <g key={i}>
             {isLast && <rect x={cx - SLOT / 2} y={0} width={SLOT} height={VB_H} fill={color} fillOpacity={0.05} />}
             <line x1={cx} y1={hY} x2={cx} y2={lY} stroke={color} strokeWidth={2} />
-            <rect x={cx - CW / 2} y={bT} width={CW} height={bH} fill={fillRgba} stroke={color} strokeWidth={1.5} rx={2} />
+            <rect x={cx - CW / 2} y={bT} width={CW} height={bH} fill={color} stroke={color} strokeWidth={1.5} rx={2} />
           </g>
         );
       })}
@@ -13418,13 +13382,11 @@ function CandleContextPanelBodyImpl({ pair, indicatorTf, expanded }: { pair: str
           <div className="flex-1 min-h-0 px-1 py-1" style={{ position: "relative" }}>{candleVisual}</div>
           <div style={{ position: "absolute", top: 6, left: 8, display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 3 }}>
             {patterns.slice(0, 3).map((p, i) => {
-              const bc = p.bias === "bullish"
-                ? { color: "#60a5fa", bg: "rgba(96,165,250,0.12)",  border: "rgba(96,165,250,0.35)",  glow: "0 0 8px rgba(96,165,250,0.45)"  }
-                : { color: "#a78bfa", bg: "rgba(167,139,250,0.12)", border: "rgba(167,139,250,0.35)", glow: "0 0 8px rgba(167,139,250,0.45)" };
+              const bc = p.bias === "bullish" ? BIAS_STYLE.bullish : BIAS_STYLE.bearish;
               return (
                 <span key={i} className="font-black uppercase rounded-full" style={{
                   fontSize: "8px", letterSpacing: "0.10em", padding: "2px 8px",
-                  color: bc.color, background: bc.bg, border: `1px solid ${bc.border}`, boxShadow: bc.glow,
+                  color: bc.color, background: bc.bg, border: `1px solid ${bc.border}`,
                 }}>
                   <span style={{ color: tierColor(p.tier), marginRight: 4 }}>T{p.tier}</span>
                   {p.name}
@@ -13612,9 +13574,9 @@ function StackLegend({ bullRule, bearRule, trendRule, consolRule, neutralRule, b
     <div style={{ flexShrink: 0, marginTop: 8, paddingTop: 10, borderTop: "1px solid var(--border-subtle)" }}>
       <span style={{ display: "block", fontSize: 9, fontWeight: 800, textTransform: "uppercase", letterSpacing: "0.12em", color: "var(--text-muted)", marginBottom: 8 }}>How to read</span>
       <div style={{ display: "grid", gridTemplateColumns: "auto 1fr", columnGap: 12, rowGap: 6, fontSize: 11, lineHeight: 1.4, alignItems: "baseline" }}>
-        <span style={{ color: "#60a5fa", fontWeight: 700, whiteSpace: "nowrap" }}>{bullLabel ?? "Bullish"}</span>
+        <span style={{ color: "#4ade80", fontWeight: 700, whiteSpace: "nowrap" }}>{bullLabel ?? "Bullish"}</span>
         <span style={{ color: "var(--text-secondary)" }}>{bullRule}</span>
-        <span style={{ color: "#a78bfa", fontWeight: 700, whiteSpace: "nowrap" }}>{bearLabel ?? "Bearish"}</span>
+        <span style={{ color: "#f87171", fontWeight: 700, whiteSpace: "nowrap" }}>{bearLabel ?? "Bearish"}</span>
         <span style={{ color: "var(--text-secondary)" }}>{bearRule}</span>
         {neutralRule ? <>
           <span style={{ color: "var(--text-muted)", fontWeight: 700 }}>Neutral</span>
@@ -13765,9 +13727,10 @@ function StackPanelBodyImpl({ pair, expanded, study }: { pair: string; expanded:
         fontSize: expanded ? 12 : 9, fontWeight: 700,
         paddingBottom: expanded ? 6 : 2, borderBottom: "1px solid var(--border-subtle)",
       }}>
-        <span style={{ color: "var(--text-muted)", textTransform: "uppercase", letterSpacing: "0.08em" }}>{headerLabel}</span>
-        <span style={{ color: "#60a5fa" }}>● {bulls}</span>
-        <span style={{ color: "#a78bfa" }}>● {bears}</span>
+        <IndicatorName label={headerLabel} className={expanded ? "tm-indicator-heading" : ""}
+          style={{ color: "var(--text-muted)", textTransform: "uppercase", letterSpacing: "0.08em" }} />
+        <span style={{ color: "#4ade80" }}>● {bulls}</span>
+        <span style={{ color: "#f87171" }}>● {bears}</span>
       </div>
       <div style={{ display: "flex", flexDirection: "column", flex: 1, gap: expanded ? 6 : 2, minHeight: 0 }}>
         {STACK_TFS.map(tf => {
@@ -13776,7 +13739,7 @@ function StackPanelBodyImpl({ pair, expanded, study }: { pair: string; expanded:
           const trending = st?.cond === "trending";
           const isBull   = dir === "bullish";
           const isBear   = dir === "bearish";
-          const dirColor = isBull ? "#60a5fa" : isBear ? "#a78bfa" : "var(--text-muted)";
+          const dirColor = isBull ? "#4ade80" : isBear ? "#f87171" : "var(--text-muted)";
           const onColor  = (trending || st?.label) ? dirColor : "var(--text-muted)";
           const bg       = "rgba(255,255,255,0.04)";
           const border   = "var(--border-subtle)";
@@ -13790,8 +13753,8 @@ function StackPanelBodyImpl({ pair, expanded, study }: { pair: string; expanded:
               <span style={{ fontSize: expanded ? 14 : 11, fontWeight: 800, letterSpacing: "0.06em", color: "var(--text-secondary)", flexShrink: 0 }}>{tf}</span>
               <span style={{ display: "flex", alignItems: "center", gap: 5, flexShrink: 0 }}>
                 <StackLight color={onColor} pulsing={trending} expanded={expanded} />
-                <span style={{ fontSize: expanded ? 12 : 9, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.04em", color: onColor, ...(labelMinWidth ? { minWidth: expanded ? 54 : 44 } : null), textAlign: "right" }}>
-                  {label}
+                <span className={expanded ? "tm-indicator-heading" : undefined} style={{ fontSize: expanded ? 12 : 9, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.04em", color: onColor, ...(labelMinWidth ? { minWidth: expanded ? 54 : 44 } : null), textAlign: "right" }}>
+                  <IndicatorWord word={label} />
                 </span>
               </span>
             </div>
@@ -13831,17 +13794,15 @@ function BlankPanel({ indicatorId, label, style, onExpand, badge, subtitle, subt
       className="relative overflow-hidden flex flex-col"
       style={{
         borderRadius: "14px",
-        border:       isDragOver ? "2px solid var(--accent)" : "2px solid transparent",
-        background: [
-          "linear-gradient(var(--bg-panel), var(--bg-panel)) padding-box",
-          "radial-gradient(ellipse 80% 80% at 0% 0%, rgba(255,255,255,0.18) 0%, rgba(255,255,255,0.06) 50%, rgba(255,255,255,0.03) 100%) border-box",
-        ].join(", "),
+        border:       isDragOver ? "2px solid var(--accent)" : "2px solid var(--border-subtle)",
+        background:   "var(--bg-panel)",
+        boxShadow:    "var(--panel-shadow)",
         opacity:    isDragging ? 0.45 : undefined,
         transition: "opacity 0.15s, border-color 0.15s",
         ...style,
       }}
     >
-      {/* Upper-left radial glow — matches dashboard panel treatment */}
+      {/* Top edge highlight */}
       <div
         aria-hidden
         style={{
@@ -13849,7 +13810,7 @@ function BlankPanel({ indicatorId, label, style, onExpand, badge, subtitle, subt
           inset:           0,
           pointerEvents:   "none",
           zIndex:          0,
-          backgroundImage: "radial-gradient(ellipse 65% 45% at 10% 0%, rgba(255,255,255,0.045) 0%, transparent 70%)",
+          boxShadow:       "inset 0 1px 0 rgb(255 255 255 / 5%)",
         }}
       />
 
@@ -13873,23 +13834,17 @@ function BlankPanel({ indicatorId, label, style, onExpand, badge, subtitle, subt
             <GripVertical size={14} aria-hidden />
           </button>
         )}
-        <span
+        <IndicatorName label={label}
           className="shrink-0 text-[9px] font-black uppercase tracking-widest leading-tight whitespace-pre-line"
           style={{ color: "var(--text-secondary)" }}
-        >
-          {label}
-        </span>
+        />
         <div className="tm-card-headline flex-1 flex flex-col items-center justify-center px-2 gap-0.5"
           title={indicatorId && subtitle ? [subtitle, subtitle2].filter(Boolean).join(" · ") : undefined}>
           {subtitle && (
-            <span className="text-[11px] font-semibold leading-none" style={{ color: "var(--text-secondary)" }}>
-              {subtitle}
-            </span>
+            <IndicatorSubtitle label={subtitle} className="text-[11px] font-semibold leading-none" style={{ color: "var(--text-secondary)" }} />
           )}
           {subtitle2 && (
-            <span className="text-[9px] font-medium leading-none" style={{ color: "var(--text-muted)" }}>
-              {subtitle2}
-            </span>
+            <IndicatorSubtitle label={subtitle2} className="text-[9px] font-medium leading-none" style={{ color: "var(--text-muted)" }} />
           )}
         </div>
         {badge && <div className="tm-card-badge shrink-0 flex items-center mr-1">{badge}</div>}
@@ -14465,6 +14420,7 @@ export function AnalyticsV3() {
   const [savedChartSelection] = useState(() => getLastChartSelection());
   const [selectedPair, setSelectedPair] = useState(() => pairSelectionEvents.consume() ?? savedChartSelection?.pair ?? "EUR/USD");
   const [belowChartCollapsed, setBelowChartCollapsed] = useWorkspaceFlag("analytics.belowChartCollapsed", true);
+  const structureRow = useStructureRow();
   const [rightOfChartCollapsed, setRightOfChartCollapsed] = useWorkspaceFlag("analytics.rightOfChartCollapsed", false);
   const [quadView, setQuadView] = useWorkspaceFlag("analytics.quadView", false);
   const allPanelsCollapsed = belowChartCollapsed && rightOfChartCollapsed;
@@ -14996,7 +14952,7 @@ export function AnalyticsV3() {
           const sheetRows = candles.map(mapToSheetRow);
           const lastRow   = sheetRows[sheetRows.length - 1];
 
-          // The live analytics result also supplies the page-wide accent palette.
+          // The instrument status dot uses the live analytics result.
           let analysisResult = defaultAnalysisResult;
           try {
             const synth = await fetchSynthesis(selectedPair, "1D");
@@ -15116,11 +15072,6 @@ export function AnalyticsV3() {
     const maxHist = Math.max(...recent.map(r => Math.abs(r.macdHistogram)));
     return maxHist > 0 ? Math.round((Math.abs(latestRow.macdHistogram) / maxHist) * 100) : 0;
   }, [iRows, latestRow]);
-  const BIAS_STYLE: Record<string, { color: string; bg: string; border: string; glow: string }> = {
-    bullish: { color: "#60a5fa", bg: "rgba(96,165,250,0.12)",  border: "rgba(96,165,250,0.35)",  glow: "0 0 8px rgba(96,165,250,0.45)"  },
-    bearish: { color: "#a78bfa", bg: "rgba(167,139,250,0.12)", border: "rgba(167,139,250,0.35)", glow: "0 0 8px rgba(167,139,250,0.45)" },
-    neutral: { color: "#94a3b8", bg: "rgba(148,163,184,0.10)", border: "rgba(148,163,184,0.25)", glow: "0 0 6px rgba(148,163,184,0.25)" },
-  };
   const makeMacdBadge = (large?: boolean) => (
     <HoverTooltip tip={`Score ${macdScore}/100 — histogram magnitude relative to the 20-bar peak. Higher = stronger ${macdBias} momentum. 100 means the current bar has the largest histogram of the recent window.`}>
       <span
@@ -15129,12 +15080,11 @@ export function AnalyticsV3() {
           color:        BIAS_STYLE[macdBias].color,
           background:   BIAS_STYLE[macdBias].bg,
           border:       `1px solid ${BIAS_STYLE[macdBias].border}`,
-          boxShadow:    large ? `${BIAS_STYLE[macdBias].glow}, 0 0 16px ${BIAS_STYLE[macdBias].border}` : BIAS_STYLE[macdBias].glow,
           letterSpacing: "0.10em",
           padding:       large ? "4px 12px" : "2px 8px",
           cursor:        "default",
         }}>
-        {macdBias} {macdScore}
+        <IndicatorName className="block" label={macdBias} suffix={` ${macdScore}`} />
       </span>
     </HoverTooltip>
   );
@@ -15164,12 +15114,11 @@ export function AnalyticsV3() {
           color:         BIAS_STYLE[maBias].color,
           background:    BIAS_STYLE[maBias].bg,
           border:        `1px solid ${BIAS_STYLE[maBias].border}`,
-          boxShadow:     large ? `${BIAS_STYLE[maBias].glow}, 0 0 16px ${BIAS_STYLE[maBias].border}` : BIAS_STYLE[maBias].glow,
           letterSpacing: "0.10em",
           padding:       large ? "4px 12px" : "2px 8px",
           cursor:        "default",
         }}>
-        {maBias} {maScore}
+        <IndicatorName className="block" label={maBias} suffix={` ${maScore}`} />
       </span>
     </HoverTooltip>
   );
@@ -15197,12 +15146,11 @@ export function AnalyticsV3() {
           color:         BIAS_STYLE[keltBias].color,
           background:    BIAS_STYLE[keltBias].bg,
           border:        `1px solid ${BIAS_STYLE[keltBias].border}`,
-          boxShadow:     large ? `${BIAS_STYLE[keltBias].glow}, 0 0 16px ${BIAS_STYLE[keltBias].border}` : BIAS_STYLE[keltBias].glow,
           letterSpacing: "0.10em",
           padding:       large ? "4px 12px" : "2px 8px",
           cursor:        "default",
         }}>
-        {keltBias} {keltScore}
+        <IndicatorName className="block" label={keltBias} suffix={` ${keltScore}`} />
       </span>
     </HoverTooltip>
   );
@@ -15226,12 +15174,11 @@ export function AnalyticsV3() {
           color:         BIAS_STYLE[adxBias].color,
           background:    BIAS_STYLE[adxBias].bg,
           border:        `1px solid ${BIAS_STYLE[adxBias].border}`,
-          boxShadow:     large ? `${BIAS_STYLE[adxBias].glow}, 0 0 16px ${BIAS_STYLE[adxBias].border}` : BIAS_STYLE[adxBias].glow,
           letterSpacing: "0.10em",
           padding:       large ? "4px 12px" : "2px 8px",
           cursor:        "default",
         }}>
-        {adxBias} {adxScore}
+        <IndicatorName className="block" label={adxBias} suffix={` ${adxScore}`} />
       </span>
     </HoverTooltip>
   );
@@ -15284,12 +15231,11 @@ export function AnalyticsV3() {
           color:         BIAS_STYLE[ichiBias].color,
           background:    BIAS_STYLE[ichiBias].bg,
           border:        `1px solid ${BIAS_STYLE[ichiBias].border}`,
-          boxShadow:     large ? `${BIAS_STYLE[ichiBias].glow}, 0 0 16px ${BIAS_STYLE[ichiBias].border}` : BIAS_STYLE[ichiBias].glow,
           letterSpacing: "0.10em",
           padding:       large ? "4px 12px" : "2px 8px",
           cursor:        "default",
         }}>
-        {ichiBias} {ichiScore}
+        <IndicatorName className="block" label={ichiBias} suffix={` ${ichiScore}`} />
       </span>
     </HoverTooltip>
   );
@@ -15316,12 +15262,11 @@ export function AnalyticsV3() {
           color:         BIAS_STYLE[sessionBias].color,
           background:    BIAS_STYLE[sessionBias].bg,
           border:        `1px solid ${BIAS_STYLE[sessionBias].border}`,
-          boxShadow:     large ? `${BIAS_STYLE[sessionBias].glow}, 0 0 16px ${BIAS_STYLE[sessionBias].border}` : BIAS_STYLE[sessionBias].glow,
           letterSpacing: "0.10em",
           padding:       large ? "4px 12px" : "2px 8px",
           cursor:        "default",
         }}>
-        {sessionBias} {sessionScore}
+        <IndicatorName className="block" label={sessionBias} suffix={` ${sessionScore}`} />
       </span>
     </HoverTooltip>
   );
@@ -15349,12 +15294,11 @@ export function AnalyticsV3() {
           color:         BIAS_STYLE[volBias].color,
           background:    BIAS_STYLE[volBias].bg,
           border:        `1px solid ${BIAS_STYLE[volBias].border}`,
-          boxShadow:     large ? `${BIAS_STYLE[volBias].glow}, 0 0 16px ${BIAS_STYLE[volBias].border}` : BIAS_STYLE[volBias].glow,
           letterSpacing: "0.10em",
           padding:       large ? "4px 12px" : "2px 8px",
           cursor:        "default",
         }}>
-        {volBias} {volScore}
+        <IndicatorName className="block" label={volBias} suffix={` ${volScore}`} />
       </span>
     </HoverTooltip>
   );
@@ -15384,12 +15328,11 @@ export function AnalyticsV3() {
           color:         BIAS_STYLE[pivotBias].color,
           background:    BIAS_STYLE[pivotBias].bg,
           border:        `1px solid ${BIAS_STYLE[pivotBias].border}`,
-          boxShadow:     large ? `${BIAS_STYLE[pivotBias].glow}, 0 0 16px ${BIAS_STYLE[pivotBias].border}` : BIAS_STYLE[pivotBias].glow,
           letterSpacing: "0.10em",
           padding:       large ? "4px 12px" : "2px 8px",
           cursor:        "default",
         }}>
-        {pivotBias} {pivotScore}
+        <IndicatorName className="block" label={pivotBias} suffix={` ${pivotScore}`} />
       </span>
     </HoverTooltip>
   );
@@ -15413,12 +15356,11 @@ export function AnalyticsV3() {
           color:         BIAS_STYLE[momBias].color,
           background:    BIAS_STYLE[momBias].bg,
           border:        `1px solid ${BIAS_STYLE[momBias].border}`,
-          boxShadow:     large ? `${BIAS_STYLE[momBias].glow}, 0 0 16px ${BIAS_STYLE[momBias].border}` : BIAS_STYLE[momBias].glow,
           letterSpacing: "0.10em",
           padding:       large ? "4px 12px" : "2px 8px",
           cursor:        "default",
         }}>
-        {momBias} {momScore}
+        <IndicatorName className="block" label={momBias} suffix={` ${momScore}`} />
       </span>
     </HoverTooltip>
   );
@@ -15448,12 +15390,11 @@ export function AnalyticsV3() {
           color:         BIAS_STYLE[wrBias].color,
           background:    BIAS_STYLE[wrBias].bg,
           border:        `1px solid ${BIAS_STYLE[wrBias].border}`,
-          boxShadow:     large ? `${BIAS_STYLE[wrBias].glow}, 0 0 16px ${BIAS_STYLE[wrBias].border}` : BIAS_STYLE[wrBias].glow,
           letterSpacing: "0.10em",
           padding:       large ? "4px 12px" : "2px 8px",
           cursor:        "default",
         }}>
-        {wrBias} {wrScore}
+        <IndicatorName className="block" label={wrBias} suffix={` ${wrScore}`} />
       </span>
     </HoverTooltip>
   );
@@ -15480,12 +15421,11 @@ export function AnalyticsV3() {
           color:         BIAS_STYLE[atrBias].color,
           background:    BIAS_STYLE[atrBias].bg,
           border:        `1px solid ${BIAS_STYLE[atrBias].border}`,
-          boxShadow:     large ? `${BIAS_STYLE[atrBias].glow}, 0 0 16px ${BIAS_STYLE[atrBias].border}` : BIAS_STYLE[atrBias].glow,
           letterSpacing: "0.10em",
           padding:       large ? "4px 12px" : "2px 8px",
           cursor:        "default",
         }}>
-        {atrBias} {atrScore}
+        <IndicatorName className="block" label={atrBias} suffix={` ${atrScore}`} />
       </span>
     </HoverTooltip>
   );
@@ -15506,12 +15446,11 @@ export function AnalyticsV3() {
         color:         BIAS_STYLE[msBias].color,
         background:    BIAS_STYLE[msBias].bg,
         border:        `1px solid ${BIAS_STYLE[msBias].border}`,
-        boxShadow:     large ? `${BIAS_STYLE[msBias].glow}, 0 0 16px ${BIAS_STYLE[msBias].border}` : BIAS_STYLE[msBias].glow,
         letterSpacing: "0.10em",
         padding:       large ? "4px 12px" : "2px 8px",
         cursor:        "default",
       }}
-    >{msState}</span>
+    ><IndicatorName className="block" label={msState} /></span>
   );
   const msBadge         = makeMsBadge();
   const msBadgeExpanded = makeMsBadge(true);
@@ -15587,7 +15526,7 @@ export function AnalyticsV3() {
             padding:       large ? "4px 12px" : "2px 8px",
             cursor:        "default",
           }}
-        >{curRegimeState}</span>
+        ><IndicatorName className="block" label={curRegimeState} /></span>
         {trendStrength && (
           <span
             className={`${large ? "text-[10px]" : "text-[7px]"} font-bold uppercase rounded-full`}
@@ -15599,7 +15538,7 @@ export function AnalyticsV3() {
               padding:       large ? "3px 10px" : "1px 6px",
               cursor:        "default",
             }}
-          >{trendStrength}</span>
+          ><IndicatorName className={large ? "block" : "block tm-indicator-strength"} label={trendStrength} /></span>
         )}
       </span>
     );
@@ -15634,13 +15573,12 @@ export function AnalyticsV3() {
           color:         BIAS_STYLE[cctxBias].color,
           background:    BIAS_STYLE[cctxBias].bg,
           border:        `1px solid ${BIAS_STYLE[cctxBias].border}`,
-          boxShadow:     large ? `${BIAS_STYLE[cctxBias].glow}, 0 0 16px ${BIAS_STYLE[cctxBias].border}` : BIAS_STYLE[cctxBias].glow,
           letterSpacing: "0.10em",
           padding:       large ? "4px 12px" : "2px 8px",
           cursor:        "default",
         }}
       >
-        {cctxBias} · T{cctxTopPattern.tier}
+        <IndicatorName className="block" label={cctxBias} suffix={` · T${cctxTopPattern.tier}`} />
       </span>
     </HoverTooltip>
   ) : undefined;
@@ -15667,12 +15605,11 @@ export function AnalyticsV3() {
           color:         BIAS_STYLE[volaBias].color,
           background:    BIAS_STYLE[volaBias].bg,
           border:        `1px solid ${BIAS_STYLE[volaBias].border}`,
-          boxShadow:     large ? `${BIAS_STYLE[volaBias].glow}, 0 0 16px ${BIAS_STYLE[volaBias].border}` : BIAS_STYLE[volaBias].glow,
           letterSpacing: "0.10em",
           padding:       large ? "4px 12px" : "2px 8px",
           cursor:        "default",
         }}>
-        {volaBias} {volaScore}
+        <IndicatorName className="block" label={volaBias} suffix={` ${volaScore}`} />
       </span>
     </HoverTooltip>
   );
@@ -15700,12 +15637,11 @@ export function AnalyticsV3() {
           color:         BIAS_STYLE[avgpBias].color,
           background:    BIAS_STYLE[avgpBias].bg,
           border:        `1px solid ${BIAS_STYLE[avgpBias].border}`,
-          boxShadow:     large ? `${BIAS_STYLE[avgpBias].glow}, 0 0 16px ${BIAS_STYLE[avgpBias].border}` : BIAS_STYLE[avgpBias].glow,
           letterSpacing: "0.10em",
           padding:       large ? "4px 12px" : "2px 8px",
           cursor:        "default",
         }}>
-        {avgpBias} {avgpScore}
+        <IndicatorName className="block" label={avgpBias} suffix={` ${avgpScore}`} />
       </span>
     </HoverTooltip>
   );
@@ -15733,12 +15669,11 @@ export function AnalyticsV3() {
           color:         BIAS_STYLE[rocBias].color,
           background:    BIAS_STYLE[rocBias].bg,
           border:        `1px solid ${BIAS_STYLE[rocBias].border}`,
-          boxShadow:     large ? `${BIAS_STYLE[rocBias].glow}, 0 0 16px ${BIAS_STYLE[rocBias].border}` : BIAS_STYLE[rocBias].glow,
           letterSpacing: "0.10em",
           padding:       large ? "4px 12px" : "2px 8px",
           cursor:        "default",
         }}>
-        {rocBias} {rocScore}
+        <IndicatorName className="block" label={rocBias} suffix={` ${rocScore}`} />
       </span>
     </HoverTooltip>
   );
@@ -15761,12 +15696,11 @@ export function AnalyticsV3() {
           color:         BIAS_STYLE[rsi14Bias].color,
           background:    BIAS_STYLE[rsi14Bias].bg,
           border:        `1px solid ${BIAS_STYLE[rsi14Bias].border}`,
-          boxShadow:     large ? `${BIAS_STYLE[rsi14Bias].glow}, 0 0 16px ${BIAS_STYLE[rsi14Bias].border}` : BIAS_STYLE[rsi14Bias].glow,
           letterSpacing: "0.10em",
           padding:       large ? "4px 12px" : "2px 8px",
           cursor:        "default",
         }}>
-        {rsi14Bias} {rsi14Score}
+        <IndicatorName className="block" label={rsi14Bias} suffix={` ${rsi14Score}`} />
       </span>
     </HoverTooltip>
   );
@@ -15789,12 +15723,11 @@ export function AnalyticsV3() {
           color:         BIAS_STYLE[rsiBias].color,
           background:    BIAS_STYLE[rsiBias].bg,
           border:        `1px solid ${BIAS_STYLE[rsiBias].border}`,
-          boxShadow:     large ? `${BIAS_STYLE[rsiBias].glow}, 0 0 16px ${BIAS_STYLE[rsiBias].border}` : BIAS_STYLE[rsiBias].glow,
           letterSpacing: "0.10em",
           padding:       large ? "4px 12px" : "2px 8px",
           cursor:        "default",
         }}>
-        {rsiBias} {rsiScore}
+        <IndicatorName className="block" label={rsiBias} suffix={` ${rsiScore}`} />
       </span>
     </HoverTooltip>
   );
@@ -15819,12 +15752,11 @@ export function AnalyticsV3() {
           color:         BIAS_STYLE[priceBias].color,
           background:    BIAS_STYLE[priceBias].bg,
           border:        `1px solid ${BIAS_STYLE[priceBias].border}`,
-          boxShadow:     large ? `${BIAS_STYLE[priceBias].glow}, 0 0 16px ${BIAS_STYLE[priceBias].border}` : BIAS_STYLE[priceBias].glow,
           letterSpacing: "0.10em",
           padding:       large ? "4px 12px" : "2px 8px",
           cursor:        "default",
         }}>
-        {priceBias} {priceScore}
+        <IndicatorName className="block" label={priceBias} suffix={` ${priceScore}`} />
       </span>
     </HoverTooltip>
   );
@@ -15895,9 +15827,9 @@ export function AnalyticsV3() {
       style={{
         padding:    "var(--tm-page-padding, 12px 14px 14px)",
         gap:        "var(--tm-panel-gap, 12px)",
-        background: VERDICT_COLORS[verdict].gradient,
-        ...VERDICT_COLORS[verdict].vars,
-      }}
+        background: "var(--bg-base)",
+        "--verdict-color": VERDICT_COLORS[verdict],
+      } as React.CSSProperties}
     >
 
       {/* ── Top bar: Pair Selector + Timeframe + Data date ─────────── */}
@@ -15968,7 +15900,7 @@ export function AnalyticsV3() {
                   ...(effectiveBelowChartCollapsed ? { flex: 1, minHeight: 0 } : {}),
                 }}>
                   {quadPairs.map((qp, idx) => (
-                    <div key={idx} style={{ minWidth: 0, minHeight: 0, background: "#0f1117" }}>
+                    <div key={idx} style={{ minWidth: 0, minHeight: 0, background: "#121214" }}>
                       <PriceHistoryChart
                         rows={qp === selectedPair ? sheetRows : NO_SHEET_ROWS} pair={qp} onPairChange={(p) => setQuadPairSlot(idx as 0 | 1 | 2 | 3, p)}
                         livePrice={null} expandWidth expandHeight
@@ -16032,26 +15964,25 @@ export function AnalyticsV3() {
                       {selectedPair}
                     </span>
                     <span className="flex items-center justify-center" style={{ width: 16, height: 16, flexShrink: 0, marginLeft: 8 }}>
-                      <span className="animate-ping absolute inline-flex rounded-full" style={{ width: 10, height: 10, opacity: 0.45, background: "#60a5fa", animationDuration: "2s" }} />
-                      <span className="relative inline-flex rounded-full" style={{ width: 7, height: 7, background: "#60a5fa" }} />
+                      <span className="animate-ping absolute inline-flex rounded-full" style={{ width: 10, height: 10, opacity: 0.45, background: "var(--verdict-color)", animationDuration: "2s" }} />
+                      <span className="relative inline-flex rounded-full" style={{ width: 7, height: 7, background: "var(--verdict-color)" }} />
                     </span>
                   </div>
                   {latestRow && (() => {
                     const display = livePrice ?? latestRow.close;
-                    const isUp = display >= latestRow.open;
                     const pct = (latestRow.close - latestRow.open) / latestRow.open * 100;
                     return (
                       <div style={{ display: "flex", alignItems: "flex-start", gap: 20, marginTop: 6, marginLeft: -14 }}>
                         <div style={{ display: "flex", flexDirection: "column", gap: 2, alignItems: "center", marginLeft: -5 }}>
                           <span style={{ fontSize: 8, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.1em", color: "var(--text-secondary)", whiteSpace: "nowrap" }}>Current Price</span>
-                          <span style={{ fontSize: 26, fontWeight: 700, fontVariantNumeric: "tabular-nums", color: isUp ? "#60a5fa" : "#a78bfa", letterSpacing: "-0.01em", lineHeight: 1, whiteSpace: "nowrap" }}>
+                          <span style={{ fontSize: 26, fontWeight: 700, fontVariantNumeric: "tabular-nums", color: priceColor(display, latestRow.open), letterSpacing: "-0.01em", lineHeight: 1, whiteSpace: "nowrap" }}>
                             {formatPrice(display, decimalsForPair(selectedPair, display))}
                           </span>
                           {priceError && <span style={{ fontSize: 9, color: "#f87171", maxWidth: 200 }}>{priceError}</span>}
                         </div>
                         <div style={{ display: "flex", flexDirection: "column", gap: 2, marginLeft: -16 }}>
                           <span style={{ fontSize: 8, fontWeight: 700, color: "var(--text-secondary)", textTransform: "uppercase", letterSpacing: "0.1em", whiteSpace: "nowrap" }}>Today's Change</span>
-                          <span style={{ fontSize: 17, fontWeight: 400, color: pct >= 0 ? "#60a5fa" : "#a78bfa", fontVariantNumeric: "tabular-nums", letterSpacing: "-0.01em", lineHeight: 1, marginTop: 9, whiteSpace: "nowrap" }}>
+                          <span style={{ fontSize: 17, fontWeight: 400, color: priceColor(pct), fontVariantNumeric: "tabular-nums", letterSpacing: "-0.01em", lineHeight: 1, marginTop: 9, whiteSpace: "nowrap" }}>
                             {pct >= 0 ? "+" : ""}{pct.toFixed(3)}%
                           </span>
                         </div>
@@ -16069,7 +16000,7 @@ export function AnalyticsV3() {
                       {([["Today's Open", latestRow.open], ["Today's High", latestRow.high], ["Today's Low", latestRow.low], ["Today's Close", latestRow.close]] as const).map(([label, value]) => (
                         <div key={label} style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 2 }}>
                           <span style={{ fontSize: 9, fontWeight: 700, color: "var(--text-muted)", textTransform: "uppercase", letterSpacing: "0.1em", whiteSpace: "nowrap" }}>{label}</span>
-                          <span style={{ fontSize: 13, fontWeight: 600, fontVariantNumeric: "tabular-nums", color: label === "Today's Close" ? (latestRow.close >= latestRow.open ? "#60a5fa" : "#a78bfa") : "var(--text-secondary)" }}>
+                          <span style={{ fontSize: 13, fontWeight: 600, fontVariantNumeric: "tabular-nums", color: label === "Today's Close" ? priceColor(latestRow.close, latestRow.open) : "var(--text-secondary)" }}>
                             {formatPrice(value as number, decimalsForPair(selectedPair, value as number))}
                           </span>
                         </div>
@@ -16133,13 +16064,12 @@ export function AnalyticsV3() {
                 const el = cat.label === "Strategies" ? (
                   <StrategyStrip key={cat.label} count={cat.count}>{cards}</StrategyStrip>
                 ) : (
-                  <IndicatorSection key={cat.label} label={cat.label} style={{
+                  <IndicatorSection key={cat.label} label={cat.label} linked={structureRow[cat.label]} style={{
                     width: cols < 4 ? `calc(${cols} * 25% - ${(4 - cols) * 10 / 4}px${cat.label === "Regime & Structure" ? " - 8px" : ""})` : "100%",
                     marginLeft: cat.label === "Regime & Structure" ? 8 : undefined,
                     alignSelf: cat.label === "Regime & Structure" ? "stretch" : undefined,
                   }}>
-                    {/* Sub-panels grid (scrollable wrapper when panels exceed 4) */}
-                    <div style={{ overflowX: "auto" }}>
+                    {/* The section restores horizontal scroll when this grid reopens. */}
                     <div style={{
                       display: "grid",
                       gridTemplateColumns: catSlots.map(id => STACK_BY_ID.has(id) ? "minmax(172px, 1fr)" : "minmax(235px, 1fr)").join(" "),
@@ -16149,7 +16079,6 @@ export function AnalyticsV3() {
                       width: cat.count > cols ? `${(cat.count / cols) * 100}%` : undefined,
                     }}>
                       {cards}
-                    </div>
                     </div>
                   </IndicatorSection>
                 );
@@ -16215,8 +16144,8 @@ function AlertToastCard({ toast, onDismiss }: { toast: AlertToast; onDismiss: ()
   return (
     <div style={{
       pointerEvents: "all",
-      background: "rgba(20,20,35,0.97)",
-      border: "1px solid rgba(167,139,250,0.35)",
+      background: "var(--bg-panel)",
+      border: "1px solid var(--border-medium)",
       borderRadius: 10,
       padding: "10px 14px",
       minWidth: 360,
@@ -16224,7 +16153,7 @@ function AlertToastCard({ toast, onDismiss }: { toast: AlertToast; onDismiss: ()
       display: "flex", flexDirection: "column", gap: 4,
     }}>
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-        <span style={{ fontSize: 10, fontWeight: 800, color: "#a78bfa", textTransform: "uppercase", letterSpacing: "0.06em" }}>
+        <span style={{ fontSize: 10, fontWeight: 800, color: "var(--text-primary)", textTransform: "uppercase", letterSpacing: "0.06em" }}>
           {toast.direction === "test" ? "Test Alert" : "⚡ Alert Triggered"}
         </span>
         <button

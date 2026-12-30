@@ -116,8 +116,8 @@ export function TradeLog() {
     >
       {/* ── Summary stat strip ──────────────────────────────────────────────── */}
       <div className="mb-5 shrink-0" style={{ position: "relative", borderRadius: "14px", clipPath: "inset(0 round 14px)" }}>
-        <div style={{ position: "absolute", inset: 0, borderRadius: "14px", padding: "1.5px", pointerEvents: "none", zIndex: 1, background: "rgba(255,255,255,0.12)", WebkitMask: "linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)", WebkitMaskComposite: "xor", maskComposite: "exclude" } as React.CSSProperties} />
-        <Panel padded={false} style={{ padding: "0", background: "radial-gradient(ellipse at top left, rgba(255,255,255,0.07) 0%, transparent 60%), rgba(8,12,18,0.55)", backdropFilter: "blur(10px)", WebkitBackdropFilter: "blur(10px)", border: "none", borderRadius: "14px" }}>
+        <div style={{ position: "absolute", inset: 0, borderRadius: "14px", padding: "1.5px", pointerEvents: "none", zIndex: 1, background: "var(--border-subtle)", WebkitMask: "linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)", WebkitMaskComposite: "xor", maskComposite: "exclude" } as React.CSSProperties} />
+        <Panel padded={false} style={{ padding: "0" }}>
           <div className="tm-trade-stats grid" style={{ gridTemplateColumns: "repeat(7, 1fr)" }}>
             <StatStrip label="Total Trades" value={String(trades.length)} />
             <StatStrip label="Win Rate" value={`${winRate}%`} sub={`${wins.length}W · ${losses.length}L`} accent />
@@ -132,8 +132,8 @@ export function TradeLog() {
 
       {/* ── Table ───────────────────────────────────────────────────────────── */}
       <div className="flex-1 flex flex-col overflow-hidden" style={{ position: "relative", borderRadius: "14px", clipPath: "inset(0 round 14px)" }}>
-        <div style={{ position: "absolute", inset: 0, borderRadius: "14px", padding: "1.5px", pointerEvents: "none", zIndex: 1, background: "rgba(255,255,255,0.12)", WebkitMask: "linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)", WebkitMaskComposite: "xor", maskComposite: "exclude" } as React.CSSProperties} />
-        <Panel padded={false} className="flex-1 flex flex-col overflow-hidden" style={{ padding: "1.5px", background: "radial-gradient(ellipse at top left, rgba(255,255,255,0.03) 0%, transparent 60%), rgba(8,12,18,0.55)", backdropFilter: "blur(10px)", WebkitBackdropFilter: "blur(10px)", border: "none", borderRadius: "14px" }}>
+        <div style={{ position: "absolute", inset: 0, borderRadius: "14px", padding: "1.5px", pointerEvents: "none", zIndex: 1, background: "var(--border-subtle)", WebkitMask: "linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)", WebkitMaskComposite: "xor", maskComposite: "exclude" } as React.CSSProperties} />
+        <Panel padded={false} className="flex-1 flex flex-col overflow-hidden" style={{ padding: "1.5px" }}>
         {loading ? (
           <div className="flex-1 flex items-center justify-center">
             <span className="text-[12px]" style={{ color: "var(--text-muted)" }}>Loading trades…</span>
@@ -194,9 +194,9 @@ function StatStrip({ label, value, sub, accent, positive, negative }: StatStripP
   const color = accent
     ? "var(--accent-text)"
     : positive
-    ? "#7ed62e"
+    ? "var(--price-up)"
     : negative
-    ? "#f03a3a"
+    ? "var(--price-down)"
     : "var(--text-secondary)";
 
   return (

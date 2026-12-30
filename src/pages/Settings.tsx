@@ -113,14 +113,14 @@ function FieldInput({
         value={value}
         onChange={(e) => onChange(e.target.value)}
         placeholder={placeholder}
-        className="w-full px-3 py-2 rounded-lg text-[13px] transition-colors outline-none"
+        className="w-full px-3 py-2 rounded-xl text-[13px] transition-colors outline-none"
         style={{
-          background: "var(--bg-panel-alt)",
-          border: "1px solid var(--border-subtle)",
+          background: "var(--bg-panel)",
+          border: "1px solid var(--border-medium)",
           color: "var(--text-primary)",
         }}
         onFocus={(e) => { (e.currentTarget as HTMLElement).style.borderColor = "var(--accent-border)"; }}
-        onBlur={(e)  => { (e.currentTarget as HTMLElement).style.borderColor = "var(--border-subtle)"; }}
+        onBlur={(e)  => { (e.currentTarget as HTMLElement).style.borderColor = "var(--border-medium)"; }}
       />
     </div>
   );
@@ -170,24 +170,10 @@ function SaveButton({
     <button
       onClick={handleClick}
       disabled={disabled}
-      className="px-4 py-2 rounded-lg text-[12px] font-semibold transition-all disabled:opacity-50"
+      className="tm-primary px-4 py-2 text-[12px] font-semibold transition-all"
       style={{
-        background: saved ? "rgba(74,222,128,0.15)" : "var(--accent-dim)",
-        border: `1px solid ${saved ? "rgba(74,222,128,0.4)" : "var(--accent-border)"}`,
-        color: saved ? "#4ade80" : "var(--accent-text)",
+        ...(saved && { background: "var(--price-up-bg)", borderColor: "var(--price-up-border)", color: "var(--price-up)" }),
         minWidth: 60,
-      }}
-      onMouseEnter={e => {
-        if (disabled || saved) return;
-        const el = e.currentTarget as HTMLElement;
-        el.style.background = "var(--accent)";
-        el.style.color = "#fff";
-      }}
-      onMouseLeave={e => {
-        if (disabled || saved) return;
-        const el = e.currentTarget as HTMLElement;
-        el.style.background = "var(--accent-dim)";
-        el.style.color = "var(--accent-text)";
       }}
     >
       {saved ? "Saved ✓" : children}

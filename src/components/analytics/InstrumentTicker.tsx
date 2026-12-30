@@ -1,3 +1,4 @@
+import { priceColor } from "../../theme/priceColor";
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { ArrowUp, ArrowDown } from "lucide-react";
@@ -183,7 +184,7 @@ export function InstrumentTicker({ onSelect }: { onSelect?: (pair: string) => vo
           const q = quoteCache.get(pair);
           if (!q) return null;
           const up = q.changePct >= 0;
-          const color = up ? "#60a5fa" : "#a78bfa";
+          const color = priceColor(q.changePct);
           return (
             <div
               key={key}

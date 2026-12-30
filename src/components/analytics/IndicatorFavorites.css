@@ -4,17 +4,17 @@
   flex-shrink: 0;
   min-width: 0;
   border-radius: 14px;
-  border: 2px solid transparent;
-  background:
-    linear-gradient(var(--bg-panel-alt), var(--bg-panel-alt)) padding-box,
-    radial-gradient(ellipse 80% 80% at 0% 0%, rgba(255,255,255,.18), rgba(255,255,255,.06) 50%, rgba(255,255,255,.03)) border-box;
+  border: 2px solid var(--border-subtle);
+  background: var(--bg-base);
+  box-shadow: var(--panel-shadow);
   overflow: hidden;
 }
 .tm-indicator-section > header {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 7px 14px;
+  padding: 7px 14px 7px 0;
   border-bottom: 1px solid var(--border-subtle);
   background: var(--bg-panel);
   color: var(--text-secondary);
@@ -26,6 +26,62 @@
   font-weight: 800;
   letter-spacing: .13em;
   text-transform: uppercase;
+}
+/* The 7px strength label needs a one-pixel descent in Chromium. */
+@font-face {
+  font-family: "Geist Micro";
+  src: url("/fonts/Geist.woff2") format("woff2");
+  font-weight: 700;
+  font-display: swap;
+  ascent-override: 96.6796875%;
+  descent-override: 21.09375%;
+  line-gap-override: 0%;
+}
+.tm-indicator-strength { --tm-label-font: "Geist Micro", var(--tm-ui-font); }
+.tm-indicator-heading { --tm-label-font: var(--tm-heading-font); }
+.tm-indicator-name, .tm-indicator-word { position: relative; }
+.tm-indicator-name::before { content: attr(data-label); visibility: hidden; }
+.tm-indicator-name > span {
+  position: absolute;
+  inset: 0;
+  /* Blink rounds individual word widths up to fractions of a pixel. */
+  width: round(up, 100%, 1px);
+  pointer-events: none;
+}
+.tm-indicator-word::before { content: attr(data-word); visibility: hidden; }
+.tm-indicator-word > bdi {
+  position: absolute;
+  inset-inline-start: 0;
+  white-space: pre;
+  font-family: var(--tm-label-font);
+}
+.tm-indicator-grid { overflow-x: auto; }
+.tm-indicator-disclosure {
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+  text-transform: inherit;
+}
+.tm-indicator-disclosure svg {
+  width: 14px;
+  color: var(--text-secondary);
+}
+.tm-indicator-disclosure[aria-expanded=false] svg { transform: rotate(-90deg); }
+/* The title covers the header, with the picker and paging controls above it. */
+.tm-indicator-disclosure::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 11px;
+}
+.tm-indicator-section > header .tm-favorites-add,
+.tm-indicator-section > header .tm-indicator-scroll { position: relative; }
+.tm-indicator-disclosure:hover::after { background: rgb(255 255 255 / 4%); }
+.tm-indicator-disclosure:hover svg { color: var(--text-primary); }
+.tm-indicator-disclosure:focus-visible { outline: none; }
+.tm-indicator-disclosure:focus-visible::after {
+  outline: 2px solid var(--text-primary);
+  outline-offset: -2px;
 }
 .tm-indicator-star, .tm-favorites-add, .tm-indicator-scroll button {
   display: grid;
@@ -106,6 +162,7 @@
 [data-indicator] .tm-card-headline { min-width: 0; padding-inline: 5px; }
 [data-indicator] .tm-card-headline:empty { padding: 0; }
 [data-indicator] .tm-card-headline > span {
+  position: relative;
   max-width: 100%;
   display: -webkit-box;
   -webkit-box-orient: vertical;
@@ -113,6 +170,23 @@
   overflow: hidden;
   text-align: center;
 }
+/* Keep the original text accessible and visible until the first measurement. */
+.tm-card-headline > span:has(> .tm-subtitle-lines:not(:empty)) { -webkit-text-fill-color: transparent; }
+.tm-subtitle-lines {
+  position: absolute;
+  inset: 0;
+  text-align: start;
+  font-family: var(--tm-label-font);
+  -webkit-text-fill-color: currentColor;
+  pointer-events: none;
+}
+.tm-subtitle-lines > span {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tm-subtitle-lines > span::before { content: attr(data-text); }
 @container (max-width: 330px) {
   [data-indicator] .tm-card-header { padding-inline: 5px; }
   [data-indicator] .tm-card-header > span { letter-spacing: .04em; }

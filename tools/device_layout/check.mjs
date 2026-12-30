@@ -597,6 +597,58 @@ async function checkIndicatorFavorites(device) {
 }
 // Recreate the WebView, rather than merely remounting Analytics. Wait for the
 // actual candle plot and asynchronous calendar before comparing scroll offsets.
+async function checkIndicatorGroups(device) {
+  const groups = ["Favorites", "Strategies", "Price Structure", "Regime & Structure",
+    "Context & Patterns", "Trend & Direction", "Momentum & Oscillators", "Volatility & Bands"];
+  const state = () => evaluate(`[...document.querySelectorAll(".tm-indicator-section")].map(section => {
+    const toggle = section.querySelector(".tm-indicator-disclosure");
+    const bodies = toggle.getAttribute("aria-controls").split(" ").map(id => document.getElementById(id));
+    const paired = ["Price Structure", "Regime & Structure"].includes(section.ariaLabel);
+    if (bodies.length !== (paired ? 2 : 1) || !bodies.includes(section.lastElementChild)) {
+      throw new Error(section.ariaLabel + " incorrect disclosure targets");
+    }
+    const closed = toggle.ariaExpanded === "false";
+    if (bodies.some(body => closed !== body.hidden || (closed && (section.offsetHeight > 45 || body.childElementCount)))) {
+      throw new Error(section.ariaLabel + " incorrect collapsed state");
+    }
+    return [section.ariaLabel, closed];
+  })`);
+  const check = async closed => assert.deepEqual(await state(), groups.map(g => [g, closed.includes(g)]));
+  await check([]);
+  const strip = ".tm-strategies-strip";
+  await evaluate(`document.querySelector("${strip}").scrollLeft = 145`);
+  await until(() => evaluate('JSON.parse(localStorage.getItem("tm_workspace_v1.scroll.strategies"))?.[0] === 145'), "save strategies scroll");
+  await clickTitle("Collapse Strategies");
+  await clickTitle("Collapse Volatility & Bands");
+  await clickTitle("Collapse Regime & Structure");
+  const closed = ["Strategies", "Volatility & Bands", "Price Structure", "Regime & Structure"];
+  await check(closed);
+  await clickTitle("Expand Price Structure");
+  await check(["Strategies", "Volatility & Bands"]);
+  await clickTitle("Collapse Price Structure");
+  await check(closed);
+  await clickTitle("Collapse panels below chart");
+  await clickTitle("Expand panels below chart");
+  await waitSelector(".tm-indicator-disclosure");
+  await check(closed);
+  await reloadWorkspace(".tm-indicator-disclosure");
+  await check(closed);
+  for (const group of groups.filter(g => !closed.includes(g))) await clickTitle("Collapse " + group);
+  await check(groups);
+  await evaluate('document.querySelector(\'[title="Expand Strategies"]\').focus()');
+  await command("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: "\r" });
+  await command("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
+  await until(() => evaluate(`document.querySelector("${strip}")?.scrollLeft === 145`), "reopen strategies at saved position");
+  await clickTitle("Expand Regime & Structure");
+  const remaining = groups.filter(g => !["Strategies", "Price Structure", "Regime & Structure"].includes(g));
+  await check(remaining);
+  for (const group of remaining) await clickTitle("Expand " + group);
+  await check([]);
+  await evaluate(`document.querySelector("${strip}").scrollLeft = 0`);
+  await until(() => evaluate('document.querySelector(\'[aria-label="Previous strategies"]\').disabled'), "strategy paging restored");
+  console.log(device + " linked structure groups, independent groups, keyboard, reload and strip restoration passed");
+}
+
 async function reloadWorkspace(selector) {
   await command("Page.reload");
   await pause(450);
@@ -715,6 +767,7 @@ async function checkLowerPanels(device, width, height) {
   await checkStrategies(device);
   await checkIndicatorFavorites(device);
   await resize(width,height);
+  await checkIndicatorGroups(device);
   await checkWorkspace(device);
   await clickTitle("Collapse panels below chart");
   await waitSelector('button[title="Expand panels below chart"]');

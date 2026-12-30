@@ -5,7 +5,7 @@
   flex: none;
   cursor: pointer;
   border: 1px solid var(--border-medium);
-  border-radius: 8px;
+  border-radius: 999px;
   background: var(--bg-panel-alt);
   color: var(--text-secondary);
 }
@@ -62,9 +62,10 @@
 .tm-telegram-switch[aria-checked="true"] i { background: var(--accent-text); }
 .tm-telegram-switch[aria-checked="true"] i::before { margin-left: auto; }
 .tm-alerts-dialog header .tm-alert-add {
-  color: var(--accent-text);
-  background: var(--accent-dim);
-  border-color: var(--accent-border);
+  color: var(--bg-base);
+  background: var(--text-primary);
+  border-color: transparent;
+  box-shadow: var(--button-shadow);
 }
 .tm-alert-list {
   display: flex;
@@ -86,8 +87,8 @@
   max-height: calc(100dvh - 16px);
   overflow: auto;
   min-width: 164px;
-  background: #14142a;
-  border: 1px solid rgba(167,139,250,.3);
+  background: var(--bg-panel);
+  border: 1px solid var(--border-medium);
   border-radius: 10px;
   box-shadow: 0 8px 32px rgba(0,0,0,.7);
 }
@@ -130,7 +131,7 @@
   min-width: 138px;
   padding: 7px 12px;
   border: 1px solid var(--accent-border);
-  border-radius: 8px;
+  border-radius: 999px;
   background: var(--accent-dim);
 }
 .tm-alert-levels [role="status"] { color: #4ade80; }

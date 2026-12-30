@@ -20,7 +20,7 @@ export function SplashScreen({ onComplete }: { onComplete: () => void }) {
         position: "fixed",
         inset: 0,
         zIndex: 9999,
-        background: "#080c12",
+        background: "var(--bg-base)",
         display: "flex",
         flexDirection: "column",
         alignItems: "center",
@@ -36,7 +36,7 @@ export function SplashScreen({ onComplete }: { onComplete: () => void }) {
           height: "600px",
           borderRadius: "50%",
           background:
-            "radial-gradient(circle, rgba(126,214,46,0.07) 0%, transparent 68%)",
+            "radial-gradient(circle, rgba(244,244,245,0.07) 0%, transparent 68%)",
           pointerEvents: "none",
         }}
       />
@@ -61,8 +61,8 @@ export function SplashScreen({ onComplete }: { onComplete: () => void }) {
               "-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', sans-serif",
           }}
         >
-          <span style={{ color: "#dce6f4" }}>TRADE</span>
-          <span style={{ color: "#7ed62e" }}>MIRROR</span>
+          <span style={{ color: "var(--text-primary)" }}>TRADE</span>
+          <span style={{ color: "var(--text-primary)" }}>MIRROR</span>
         </div>
 
         {/* Accent divider line */}
@@ -71,7 +71,7 @@ export function SplashScreen({ onComplete }: { onComplete: () => void }) {
             width: "100%",
             height: "1px",
             background:
-              "linear-gradient(to right, transparent, rgba(126,214,46,0.55), transparent)",
+              "linear-gradient(to right, transparent, rgba(244,244,245,0.55), transparent)",
             animation: "splash-line-grow 0.75s ease 0.45s forwards",
             transform: "scaleX(0)",
             transformOrigin: "center",
@@ -86,7 +86,7 @@ export function SplashScreen({ onComplete }: { onComplete: () => void }) {
           fontSize: "11px",
           letterSpacing: "0.28em",
           textTransform: "uppercase",
-          color: "#4a5568",
+          color: "var(--text-muted)",
           fontFamily:
             "-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', sans-serif",
           animation: "splash-version-enter 0.6s ease 0.85s forwards",

@@ -7,12 +7,12 @@ import { getTimeFormat, type TimeFormat } from "../../lib/preferences";
 type SessionName = "Closed" | "Sydney" | "Tokyo" | "London" | "New York" | "Rollover Hour";
 
 const SESSION_STYLES: Record<SessionName, { color: string; hours: string }> = {
-  "Closed":        { color: "#6b7280", hours: "Fri 5:00 PM – Sun 5:00 PM" },
-  "Sydney":        { color: "#eab308", hours: "5:00 PM – 2:00 AM"         },
-  "Tokyo":         { color: "#8b5cf6", hours: "7:00 PM – 4:00 AM"         },
-  "London":        { color: "#3b82f6", hours: "3:00 AM – 12:00 PM"        },
-  "New York":      { color: "#7ed62e", hours: "8:00 AM – 5:00 PM"         },
-  "Rollover Hour": { color: "#ef4444", hours: "5:00 PM – 6:00 PM"         },
+  "Closed":        { color: "var(--text-muted)", hours: "Fri 5:00 PM – Sun 5:00 PM" },
+  "Sydney":        { color: "var(--price-up)", hours: "5:00 PM – 2:00 AM"         },
+  "Tokyo":         { color: "var(--price-up)", hours: "7:00 PM – 4:00 AM"         },
+  "London":        { color: "var(--price-up)", hours: "3:00 AM – 12:00 PM"        },
+  "New York":      { color: "var(--price-up)", hours: "8:00 AM – 5:00 PM"         },
+  "Rollover Hour": { color: "var(--price-down)", hours: "5:00 PM – 6:00 PM"         },
 };
 
 // Priority (highest first): Closed > Rollover Hour > New York > London > Tokyo > Sydney
@@ -202,25 +202,15 @@ export function SessionClockPanel() {
 
   return (
     <div className="tm-session-clock-wrap" style={{ position: "relative" }}>
-    {/* Gradient border overlay — zero layout impact via CSS mask */}
+    {/* Border overlay — zero layout impact via CSS mask */}
     <div style={{
       position: "absolute", inset: 0, borderRadius: "14px", padding: "1.5px", pointerEvents: "none", zIndex: 10,
-      background: "rgba(255,255,255,0.12)",
+      background: "var(--border-subtle)",
       WebkitMask: "linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)",
       WebkitMaskComposite: "xor",
       maskComposite: "exclude",
     } as React.CSSProperties} />
-    <Panel state className="tm-session-clock flex flex-col gap-0 p-0 overflow-hidden" style={{ border: "none", borderRadius: "14px", background: "radial-gradient(ellipse at top left, rgba(255,255,255,0.07) 0%, transparent 60%), rgba(8,12,18,0.55)", backdropFilter: "blur(10px)", WebkitBackdropFilter: "blur(10px)", boxShadow: "none" } as React.CSSProperties}>
-      <style>{`
-        @keyframes session-badge-glow {
-          from { box-shadow: 0 0 2px 0px var(--badge-glow); }
-          to   { box-shadow: 0 0 8px 3px var(--badge-glow); }
-        }
-        .session-badge-glow {
-          animation: session-badge-glow 1.4s ease-in-out infinite alternate;
-        }
-      `}</style>
-
+    <Panel state className="tm-session-clock flex flex-col gap-0 p-0 overflow-hidden">
       {/* ── Top: Local Time ── */}
       <div
         className="flex flex-col justify-center px-5 py-4"
@@ -247,20 +237,19 @@ export function SessionClockPanel() {
             <div className="flex items-center gap-1.5">
               <span
                 className="text-[9px] font-semibold uppercase tracking-widest"
-                style={{ color: "#6b7280" }}
+                style={{ color: "var(--text-muted)" }}
               >
                 Overlap
               </span>
               {overlap.map(s => (
                 <span
                   key={s}
-                  className="session-badge-glow text-[9px] font-semibold px-1.5 py-0.5 rounded-md whitespace-nowrap"
+                  className="text-[9px] font-semibold px-1.5 py-0.5 rounded-full whitespace-nowrap"
                   style={{
-                    background:        SESSION_STYLES[s].color + "22",
-                    color:             SESSION_STYLES[s].color,
-                    border:            `1px solid ${SESSION_STYLES[s].color}40`,
-                    "--badge-glow":    SESSION_STYLES[s].color + "88",
-                  } as React.CSSProperties}
+                    background: "var(--bg-panel-alt)",
+                    color: "var(--text-primary)",
+                    border: "1px solid var(--border-medium)",
+                  }}
                 >
                   {s}
                 </span>
@@ -273,8 +262,8 @@ export function SessionClockPanel() {
         <div
           className="flex flex-col gap-2.5 px-3 py-2.5 rounded-xl mb-1"
           style={{
-            background:  style.color + "18",
-            border:      `1px solid ${style.color}30`,
+            background:  "var(--bg-base)",
+            border:      "1px solid var(--border-subtle)",
             opacity:     fadeIn ? 1 : 0,
             transition:  "opacity 0.25s ease, background 0.25s ease, border-color 0.25s ease",
           }}
@@ -286,11 +275,11 @@ export function SessionClockPanel() {
             />
             <div className="flex-1 min-w-0">
               <div className="flex items-baseline justify-between gap-2">
-                <div className="text-[17px] font-bold leading-tight" style={{ color: style.color, transition: "color 0.25s ease" }}>
+                <div className="text-[17px] font-bold leading-tight" style={{ color: "var(--text-primary)", transition: "color 0.25s ease" }}>
                   {displayedSession}
                 </div>
                 {getSessionLocalTime(displayedSession, fmt) && (
-                  <div className="text-[12px] font-semibold tabular-nums shrink-0" style={{ color: style.color, opacity: 0.8 }}>
+                  <div className="text-[12px] font-semibold tabular-nums shrink-0" style={{ color: "var(--text-secondary)" }}>
                     {getSessionLocalTime(displayedSession, fmt)}
                   </div>
                 )}
@@ -306,12 +295,12 @@ export function SessionClockPanel() {
 
           {/* Session progress bar */}
           {isOpen && (
-            <div className="w-full rounded-full overflow-hidden" style={{ height: 3, background: `${style.color}22` }}>
+            <div className="w-full rounded-full overflow-hidden" style={{ height: 3, background: "var(--border-medium)" }}>
               <div
                 className="h-full rounded-full"
                 style={{
                   width: `${sessionProgress * 100}%`,
-                  background: style.color,
+                  background: "var(--text-primary)",
                   transition: barTransition,
                 }}
               />

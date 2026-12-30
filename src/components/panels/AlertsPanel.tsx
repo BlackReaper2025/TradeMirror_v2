@@ -76,7 +76,7 @@ const ALL_TFS = ["1W", "1D", "4H", "1H", "15M", "5M", "1M"] as const;
 
 const STATUS_COLORS: Record<Alert["status"], string> = {
   watching:  "#fbbf24",
-  triggered: "#a78bfa",
+  triggered: "var(--text-primary)",
   paused:    "var(--text-muted)",
   deleted:   "#f87171",
 };
@@ -167,13 +167,13 @@ function SettingsPopup({ alert, anchor, onUpdate, onClose, enableMac, telegramEn
                     flex: 1, fontSize: 10, padding: "4px 0", borderRadius: 6, fontWeight: 600,
                     cursor: "pointer", textTransform: "capitalize",
                     background: sel
-                      ? b === "bullish" ? "rgba(74,222,128,0.18)" : b === "bearish" ? "rgba(248,113,113,0.18)" : "rgba(167,139,250,0.18)"
+                      ? b === "bullish" ? "rgba(74,222,128,0.18)" : b === "bearish" ? "rgba(248,113,113,0.18)" : "var(--accent-dim)"
                       : "rgba(255,255,255,0.04)",
                     border: sel
-                      ? b === "bullish" ? "1px solid rgba(74,222,128,0.45)" : b === "bearish" ? "1px solid rgba(248,113,113,0.45)" : "1px solid rgba(167,139,250,0.45)"
+                      ? b === "bullish" ? "1px solid rgba(74,222,128,0.45)" : b === "bearish" ? "1px solid rgba(248,113,113,0.45)" : "1px solid var(--accent-border)"
                       : "1px solid var(--border-subtle)",
                     color: sel
-                      ? b === "bullish" ? "#4ade80" : b === "bearish" ? "#f87171" : "#c4b5fd"
+                      ? b === "bullish" ? "#4ade80" : b === "bearish" ? "#f87171" : "var(--text-primary)"
                       : "var(--text-muted)",
                   }}
                 >
@@ -202,9 +202,9 @@ function SettingsPopup({ alert, anchor, onUpdate, onClose, enableMac, telegramEn
                   style={{
                     fontSize: 10, padding: "4px 0", borderRadius: 6, fontWeight: 600,
                     cursor: "pointer", textAlign: "center",
-                    background: sel ? "rgba(167,139,250,0.18)" : "rgba(255,255,255,0.04)",
-                    border: `1px solid ${sel ? "rgba(167,139,250,0.45)" : "var(--border-subtle)"}`,
-                    color: sel ? "#c4b5fd" : "var(--text-muted)",
+                    background: sel ? "var(--accent-dim)" : "rgba(255,255,255,0.04)",
+                    border: `1px solid ${sel ? "var(--accent-border)" : "var(--border-subtle)"}`,
+                    color: sel ? "var(--text-primary)" : "var(--text-muted)",
                   }}
                 >
                   {tf}
@@ -264,9 +264,9 @@ function SettingsPopup({ alert, anchor, onUpdate, onClose, enableMac, telegramEn
                   style={{
                     fontSize: 10, padding: "4px 0", borderRadius: 6, fontWeight: 600,
                     cursor: "pointer", textAlign: "center",
-                    background: sel ? "rgba(167,139,250,0.18)" : "rgba(255,255,255,0.04)",
-                    border: `1px solid ${sel ? "rgba(167,139,250,0.45)" : "var(--border-subtle)"}`,
-                    color: sel ? "#c4b5fd" : "var(--text-muted)",
+                    background: sel ? "var(--accent-dim)" : "rgba(255,255,255,0.04)",
+                    border: `1px solid ${sel ? "var(--accent-border)" : "var(--border-subtle)"}`,
+                    color: sel ? "var(--text-primary)" : "var(--text-muted)",
                   }}
                 >
                   {tf}
@@ -321,9 +321,9 @@ function SettingsPopup({ alert, anchor, onUpdate, onClose, enableMac, telegramEn
                   onClick={() => onUpdate(alert.id, { sdReversalConfig: { ...alert.sdReversalConfig!, tier: t } })}
                   style={{
                     fontSize: 10, padding: "5px 8px", borderRadius: 6, fontWeight: 600, cursor: "pointer",
-                    background: sel ? "rgba(167,139,250,0.18)" : "rgba(255,255,255,0.04)",
-                    border: `1px solid ${sel ? "rgba(167,139,250,0.45)" : "var(--border-subtle)"}`,
-                    color: sel ? "#c4b5fd" : "var(--text-muted)",
+                    background: sel ? "var(--accent-dim)" : "rgba(255,255,255,0.04)",
+                    border: `1px solid ${sel ? "var(--accent-border)" : "var(--border-subtle)"}`,
+                    color: sel ? "var(--text-primary)" : "var(--text-muted)",
                     textAlign: "left",
                   }}
                 >
@@ -382,9 +382,9 @@ function SettingsPopup({ alert, anchor, onUpdate, onClose, enableMac, telegramEn
               }}
               style={{
                 fontSize: 10, padding: "5px 0", borderRadius: 6, fontWeight: 600,
-                background: selected ? "rgba(167,139,250,0.18)" : "rgba(255,255,255,0.04)",
-                border: `1px solid ${selected ? "rgba(167,139,250,0.45)" : "var(--border-subtle)"}`,
-                color: selected ? "#c4b5fd" : "var(--text-muted)",
+                background: selected ? "var(--accent-dim)" : "rgba(255,255,255,0.04)",
+                border: `1px solid ${selected ? "var(--accent-border)" : "var(--border-subtle)"}`,
+                color: selected ? "var(--text-primary)" : "var(--text-muted)",
                 cursor: "pointer", textAlign: "center",
               }}
             >
@@ -428,9 +428,9 @@ function DirectionPopup({ alert, anchor, onUpdate, onClose }: PopupProps) {
               }
               onClose();
             }}
-            style={{ accentColor: "#a78bfa", width: 10, height: 10, cursor: "pointer" }}
+            style={{ accentColor: "var(--accent)", width: 10, height: 10, cursor: "pointer" }}
           />
-          <span style={{ fontSize: 10, color: alert.direction === dir ? "#c4b5fd" : "var(--text-muted)", fontWeight: alert.direction === dir ? 600 : 400 }}>
+          <span style={{ fontSize: 10, color: alert.direction === dir ? "var(--text-primary)" : "var(--text-muted)", fontWeight: alert.direction === dir ? 600 : 400 }}>
             {dir === "rsi_macd_cross" ? "RSI/MACD Cross" : dir === "rsi" ? "RSI" : dir === "sd_reversal" ? "Supply/Demand Reversal" : dir}
           </span>
         </label>
@@ -663,9 +663,9 @@ export function AlertsPanel({ instrument, hasActiveAlerts, alerts, onUpdate, onS
                 onClick={e => setMenu(isDirOpen ? null : { id: alert.id, kind: "direction", anchor: e.currentTarget })}
                 style={{
                   fontSize: 10, fontWeight: 600, padding: "3px 8px", borderRadius: 6,
-                  background: isDirOpen ? "rgba(167,139,250,0.22)" : "rgba(167,139,250,0.10)",
-                  border: `1px solid ${isDirOpen ? "rgba(167,139,250,0.55)" : "rgba(167,139,250,0.30)"}`,
-                  color: isDirOpen ? "#c4b5fd" : "#a78bfa",
+                  background: isDirOpen ? "var(--accent-dim)" : "var(--bg-panel-alt)",
+                  border: `1px solid ${isDirOpen ? "var(--accent-border)" : "var(--border-medium)"}`,
+                  color: isDirOpen ? "var(--text-primary)" : "var(--text-secondary)",
                   cursor: preset ? "default" : "pointer", flexShrink: 0, userSelect: "none",
                   display: "flex", alignItems: "center",
                 }}
@@ -713,9 +713,9 @@ export function AlertsPanel({ instrument, hasActiveAlerts, alerts, onUpdate, onS
                 title="Alert settings" aria-expanded={isOpen}
                 style={{
                   padding: "3px 6px", borderRadius: 6, flexShrink: 0,
-                  background: isOpen ? "rgba(167,139,250,0.22)" : "rgba(167,139,250,0.10)",
-                  border: `1px solid ${isOpen ? "rgba(167,139,250,0.55)" : "rgba(167,139,250,0.30)"}`,
-                  color: isOpen ? "#c4b5fd" : "#a78bfa",
+                  background: isOpen ? "var(--accent-dim)" : "var(--bg-panel-alt)",
+                  border: `1px solid ${isOpen ? "var(--accent-border)" : "var(--border-medium)"}`,
+                  color: isOpen ? "var(--text-primary)" : "var(--text-secondary)",
                   cursor: "pointer", display: "flex", alignItems: "center",
                 }}
               >

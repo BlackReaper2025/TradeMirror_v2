@@ -1,4 +1,5 @@
 // ─── EquityChart — standalone equity curve panel with timeframe selector ──────
+import { priceColor } from "../../theme/priceColor";
 import React, { useState, useMemo, useEffect } from "react";
 import { useWorkspaceChoice } from "../../lib/workspace";
 import { invoke, convertFileSrc } from "@tauri-apps/api/core";
@@ -61,12 +62,12 @@ function ChartTooltip({ active, payload, label, startingBalance }: TooltipProps)
   const isPos = diff >= 0;
   return (
     <div className="px-3 py-2.5 rounded-xl text-[12px]"
-      style={{ background: "#0d1219", border: "1px solid rgba(255,255,255,0.1)", boxShadow: "0 8px 24px rgba(0,0,0,0.4)" }}>
-      <div style={{ color: "#8899aa" }}>{label}</div>
-      <div className="font-bold tabular-nums mt-0.5" style={{ color: "#dce6f4" }}>
+      style={{ background: "var(--bg-panel-alt)", border: "1px solid rgba(255,255,255,0.1)", boxShadow: "0 8px 24px rgba(0,0,0,0.4)" }}>
+      <div style={{ color: "var(--text-secondary)" }}>{label}</div>
+      <div className="font-bold tabular-nums mt-0.5" style={{ color: "var(--text-primary)" }}>
         {new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(val)}
       </div>
-      <div className="tabular-nums" style={{ color: isPos ? "#4ade80" : "#f87171" }}>
+      <div className="tabular-nums" style={{ color: priceColor(diff) }}>
         {isPos ? "+" : ""}
         {new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(diff)}
       </div>
@@ -84,12 +85,12 @@ function CandleTooltip({ active, payload }: { active?: boolean; payload?: Array<
   const fmt   = (n: number) => new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(n);
   return (
     <div className="px-3 py-2.5 rounded-xl text-[12px]"
-      style={{ background: "#0d1219", border: "1px solid rgba(255,255,255,0.1)", boxShadow: "0 8px 24px rgba(0,0,0,0.4)" }}>
-      <div style={{ color: "#8899aa" }}>{d.time}</div>
-      <div className="tabular-nums mt-0.5" style={{ color: "#8899aa", fontSize: 10 }}>
+      style={{ background: "var(--bg-panel-alt)", border: "1px solid rgba(255,255,255,0.1)", boxShadow: "0 8px 24px rgba(0,0,0,0.4)" }}>
+      <div style={{ color: "var(--text-secondary)" }}>{d.time}</div>
+      <div className="tabular-nums mt-0.5" style={{ color: "var(--text-secondary)", fontSize: 10 }}>
         O {fmt(d.open)} · H {fmt(d.high)} · L {fmt(d.low)} · C {fmt(d.close)}
       </div>
-      <div className="font-bold tabular-nums mt-0.5" style={{ color: isUp ? "#4ade80" : "#f87171" }}>
+      <div className="font-bold tabular-nums mt-0.5" style={{ color: priceColor(diff) }}>
         {isUp ? "+" : ""}{fmt(diff)}
       </div>
     </div>
@@ -124,16 +125,14 @@ function CandlesLayer({ candles, xAxisMap, yAxisMap }: {
         const yHigh  = yScale(d.high);
         const yLow   = yScale(d.low);
 
-        const isUp      = d.close >= d.open;
-        const color     = isUp ? "#4ade80" : "#f87171";
-        const fillColor = isUp ? "rgba(74,222,128,0.85)" : "rgba(248,113,113,0.85)";
+        const color     = priceColor(d.close, d.open);
         const bodyTop   = Math.min(yOpen, yClose);
         const bodyH     = Math.max(Math.abs(yClose - yOpen), 1.5);
 
         return (
           <g key={i}>
             <line x1={xMid} y1={yHigh} x2={xMid} y2={yLow} stroke={color} strokeWidth={1.5} />
-            <rect x={xMid - candleW / 2} y={bodyTop} width={candleW} height={bodyH} fill={fillColor} rx={1} />
+            <rect x={xMid - candleW / 2} y={bodyTop} width={candleW} height={bodyH} fill={color} fillOpacity={0.85} rx={1} />
           </g>
         );
       })}
@@ -160,10 +159,10 @@ function CandleChart({ candles }: { candles: Candle[] }) {
     <ResponsiveContainer width="100%" height="100%">
       <ComposedChart data={candles} margin={{ top: 8, right: 8, left: 0, bottom: 4 }}>
         <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.035)" vertical={false} />
-        <XAxis dataKey="time" tick={{ fill: "#4a5568", fontSize: 10 }} axisLine={false} tickLine={false} />
+        <XAxis dataKey="time" tick={{ fill: "var(--text-muted)", fontSize: 10 }} axisLine={false} tickLine={false} />
         <YAxis
           domain={[minVal - pad, maxVal + pad]}
-          tick={{ fill: "#4a5568", fontSize: 10 }}
+          tick={{ fill: "var(--text-muted)", fontSize: 10 }}
           axisLine={false} tickLine={false}
           tickFormatter={fmtBalance} width={52}
         />
@@ -272,15 +271,15 @@ function TfButton({ label, active, onClick }: { label: string; active: boolean; 
   return (
     <button
       onClick={onClick}
-      className="px-2 py-0.5 rounded text-[10px] font-semibold tracking-wide transition-colors"
+      className="px-2 py-0.5 rounded-full text-[10px] font-semibold tracking-wide transition-colors"
       style={{
-        background: active ? "var(--accent-dim)" : "rgba(8,12,18,0.70)",
-        border: `1px solid ${active ? "var(--accent-border)" : "rgba(255,255,255,0.07)"}`,
-        color: active ? "var(--accent-text)" : "var(--text-muted)",
-        backdropFilter: "blur(4px)",
+        background: active ? "var(--text-primary)" : "var(--bg-panel)",
+        border: `1px solid ${active ? "transparent" : "var(--border-medium)"}`,
+        color: active ? "var(--bg-base)" : "var(--text-secondary)",
+        boxShadow: active ? "var(--button-shadow)" : "none",
       }}
-      onMouseEnter={e => { if (!active) (e.currentTarget as HTMLElement).style.color = "var(--text-secondary)"; }}
-      onMouseLeave={e => { if (!active) (e.currentTarget as HTMLElement).style.color = "var(--text-muted)"; }}
+      onMouseEnter={e => { if (!active) (e.currentTarget as HTMLElement).style.color = "var(--text-primary)"; }}
+      onMouseLeave={e => { if (!active) (e.currentTarget as HTMLElement).style.color = "var(--text-secondary)"; }}
     >
       {label}
     </button>
@@ -364,8 +363,8 @@ export function EquityChart({ equityCurve, account, selectedDate }: Props) {
 
   return (
     <div style={{ position: "relative", height: "100%" }}>
-      <div style={{ position: "absolute", inset: 0, borderRadius: "14px", padding: "1.5px", pointerEvents: "none", zIndex: 1, background: "rgba(255,255,255,0.12)", WebkitMask: "linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)", WebkitMaskComposite: "xor", maskComposite: "exclude" } as React.CSSProperties} />
-    <Panel state className="h-full flex flex-col gap-0 p-0 overflow-hidden" style={{ border: "none", borderRadius: "14px", background: "radial-gradient(ellipse at top left, rgba(255,255,255,0.07) 0%, transparent 60%), rgba(8,12,18,0.55)", backdropFilter: "blur(10px)", WebkitBackdropFilter: "blur(10px)", boxShadow: "none" } as React.CSSProperties}>
+      <div style={{ position: "absolute", inset: 0, borderRadius: "14px", padding: "1.5px", pointerEvents: "none", zIndex: 1, background: "var(--border-subtle)", WebkitMask: "linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)", WebkitMaskComposite: "xor", maskComposite: "exclude" } as React.CSSProperties} />
+    <Panel state className="h-full flex flex-col gap-0 p-0 overflow-hidden">
 
       {/* ── Header ── */}
       <div
@@ -377,7 +376,7 @@ export function EquityChart({ equityCurve, account, selectedDate }: Props) {
             {viewMode === "chart" ? "Equity Curve" : "Inspiration"}
           </span>
           {viewMode === "chart" && (
-            <span className="text-[11px] tabular-nums font-medium ml-3" style={{ color: isPos ? "var(--accent-text)" : "#f87171" }}>
+            <span className="text-[11px] tabular-nums font-medium ml-3" style={{ color: priceColor(allTimeGain) }}>
               {isPos ? "+" : ""}
               {new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 }).format(allTimeGain)} all time
             </span>
@@ -462,7 +461,7 @@ export function EquityChart({ equityCurve, account, selectedDate }: Props) {
               <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.035)" vertical={false} />
               <XAxis
                 dataKey="date"
-                tick={{ fill: "#4a5568", fontSize: 10 }}
+                tick={{ fill: "var(--text-muted)", fontSize: 10 }}
                 axisLine={false} tickLine={false}
                 interval={tickInterval}
                 tickFormatter={(val: string) => {
@@ -473,7 +472,7 @@ export function EquityChart({ equityCurve, account, selectedDate }: Props) {
               />
               <YAxis
                 domain={[minBal - yPadding, maxBal + yPadding]}
-                tick={{ fill: "#4a5568", fontSize: 10 }}
+                tick={{ fill: "var(--text-muted)", fontSize: 10 }}
                 axisLine={false} tickLine={false}
                 tickFormatter={fmtBalance} width={52}
               />

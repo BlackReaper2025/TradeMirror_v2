@@ -11,7 +11,7 @@ import { quoteCache, startWarmLoop, setWarmPriorityPairs, WARM_INTERVAL_MS } fro
 import { useAccountAndPortfolio, type PortfolioItem } from "../../hooks/useAccountAndPortfolio";
 import { logoSrc } from "../../config/branding";
 import { getAccountBrokerUrl, getFavoritePairs, removeFavoritePair, reorderFavoritePairs } from "../../lib/preferences";
-import { useTheme } from "../../theme/ThemeContext";
+import { priceColor } from "../../theme/priceColor";
 import { openUrl as openExternal } from "@tauri-apps/plugin-opener";
 
 export type Page =
@@ -50,27 +50,24 @@ function openUrl(url: string) {
 // ─── Shared nav button ────────────────────────────────────────────────────────
 
 function NavBtn({
-  icon: Icon, label, isActive, collapsed, onClick, neutral,
+  icon: Icon, label, isActive, collapsed, onClick,
 }: {
   icon: React.ElementType; label: string; isActive: boolean;
-  collapsed: boolean; onClick: () => void; neutral?: boolean;
+  collapsed: boolean; onClick: () => void;
 }) {
-  const activeBg     = neutral ? "rgba(255,255,255,0.06)"  : "var(--accent-dim)";
-  const activeColor  = neutral ? "rgba(255,255,255,0.75)"  : "var(--accent-text)";
-  const activeBorder = neutral ? "1px solid rgba(255,255,255,0.12)" : "1px solid var(--accent-border)";
-
   return (
     <button
       onClick={onClick}
       title={collapsed ? label : undefined}
       className={clsx(
-        "flex items-center gap-3 w-full rounded-lg text-[13px] font-medium transition-all duration-150 text-left",
+        "flex items-center gap-3 w-full rounded-full text-[13px] font-medium transition-all duration-150 text-left",
         collapsed ? "px-0 py-2.5 justify-center" : "px-3 py-2.5",
       )}
       style={{
-        background: isActive ? activeBg     : "transparent",
-        color:      isActive ? activeColor  : "var(--text-secondary)",
-        border:     isActive ? activeBorder : "1px solid transparent",
+        background: isActive ? "var(--text-primary)" : "transparent",
+        color:      isActive ? "var(--bg-base)" : "var(--text-secondary)",
+        border:     "1px solid transparent",
+        boxShadow:  isActive ? "var(--button-shadow)" : "none",
       }}
       onMouseEnter={(e) => {
         if (!isActive) {
@@ -102,7 +99,7 @@ function IconBtn({
       onClick={onClick}
       title={label}
       className={clsx(
-        "flex items-center gap-3 w-full rounded-lg text-[13px] font-medium transition-all duration-150 text-left",
+        "flex items-center gap-3 w-full rounded-full text-[13px] font-medium transition-all duration-150 text-left",
         collapsed ? "px-0 py-2.5 justify-center" : "px-3 py-2.5",
       )}
       style={{ color: "var(--text-secondary)" }}
@@ -135,19 +132,11 @@ function accentShades(base: string, count: number): string[] {
   });
 }
 
-const THEME_BASE: Record<string, string> = {
-  green:  "#7ed62e",
-  yellow: "#f59e0b",
-  red:    "#ef4444",
-};
-
 function PortfolioWidget({ portfolio, activeAccountName }: { portfolio: PortfolioItem[]; activeAccountName: string | undefined }) {
-  const { themeState } = useTheme();
   if (portfolio.length === 0) return null;
   const total     = portfolio.reduce((s, p) => s + p.value, 0);
-  const shades    = accentShades(THEME_BASE[themeState], portfolio.length);
+  const shades    = accentShades("#f4f4f5", portfolio.length);
   const activeIdx = portfolio.findIndex(p => p.name === activeAccountName);
-  const glowColor = THEME_BASE[themeState];
 
   return (
     <div className="px-2 pb-2">
@@ -192,7 +181,7 @@ function PortfolioWidget({ portfolio, activeAccountName }: { portfolio: Portfoli
                   <Cell
                     key={i}
                     fill={shades[i]}
-                    style={i === activeIdx ? { filter: `drop-shadow(0 0 7px ${glowColor})` } : undefined}
+                    style={i === activeIdx ? { stroke: "var(--text-primary)", strokeWidth: 1 } : undefined}
                   />
                 ))}
               </Pie>
@@ -312,7 +301,7 @@ function FavoritesPanel({
                   if (!q) return null;
                   const up = q.changePct >= 0;
                   return (
-                    <span className="text-[11px] font-semibold" style={{ color: up ? "#60a5fa" : "#a78bfa" }}>
+                    <span className="text-[11px] font-semibold" style={{ color: priceColor(q.changePct) }}>
                       {up ? "+" : ""}{q.changePct.toFixed(2)}%
                     </span>
                   );
@@ -379,11 +368,11 @@ export function Sidebar({ activePage, onNavigate, collapsed, onToggleCollapse }:
             {/* Logo icon — always visible */}
             <div
               className="w-7 h-7 rounded-lg flex items-center justify-center overflow-hidden shrink-0 transition-opacity group-hover:opacity-0"
-              style={{ background: "var(--accent-dim)", border: "1px solid var(--accent-border)" }}
+              style={{ background: "var(--text-primary)", border: "1px solid transparent" }}
             >
               {logoSrc
                 ? <img src={logoSrc} alt="Logo" className="w-full h-full object-contain" />
-                : <span className="text-[13px] font-bold" style={{ color: "var(--accent-text)" }}>TM</span>
+                : <span className="text-[13px] font-bold" style={{ color: "var(--bg-base)" }}>TM</span>
               }
             </div>
             {/* Expand icon — fades in on hover */}
@@ -398,11 +387,11 @@ export function Sidebar({ activePage, onNavigate, collapsed, onToggleCollapse }:
           <>
             <div
               className="w-7 h-7 rounded-lg flex items-center justify-center overflow-hidden shrink-0"
-              style={{ background: "var(--accent-dim)", border: "1px solid var(--accent-border)" }}
+              style={{ background: "var(--text-primary)", border: "1px solid transparent" }}
             >
               {logoSrc
                 ? <img src={logoSrc} alt="Logo" className="w-full h-full object-contain" />
-                : <span className="text-[13px] font-bold" style={{ color: "var(--accent-text)" }}>TM</span>
+                : <span className="text-[13px] font-bold" style={{ color: "var(--bg-base)" }}>TM</span>
               }
             </div>
             <div className="flex-1 min-w-0">
@@ -444,7 +433,6 @@ export function Sidebar({ activePage, onNavigate, collapsed, onToggleCollapse }:
             isActive={activePage === id}
             collapsed={collapsed}
             onClick={() => onNavigate(id)}
-            neutral={id === "analytics-v3"}
           />
         ))}
         {!collapsed && (
@@ -493,9 +481,9 @@ export function Sidebar({ activePage, onNavigate, collapsed, onToggleCollapse }:
           <div
             className="mx-2 mb-2 px-3 py-3 rounded-xl"
             style={{
-              background: "linear-gradient(160deg, var(--accent-panel-tint) 0%, var(--bg-panel) 60%)",
-              border: "1px solid var(--accent-border)",
-              boxShadow: "0 0 0 1px var(--accent-border), 0 4px 20px var(--accent-glow)",
+              background: "var(--bg-panel)",
+              border: "1px solid var(--border-subtle)",
+              boxShadow: "var(--panel-shadow)",
             }}
           >
             <div className="text-[10px] font-semibold uppercase tracking-wider mb-1" style={{ color: "var(--text-muted)" }}>
@@ -508,8 +496,8 @@ export function Sidebar({ activePage, onNavigate, collapsed, onToggleCollapse }:
               {account != null ? formatBalance(account.currentBalance) : "—"}
             </div>
             <div className="flex items-center gap-1.5 mt-1.5">
-              {account && <span className="w-1.5 h-1.5 rounded-full pulse-dot" style={{ background: "var(--accent)" }} />}
-              <span className="text-[10px]" style={{ color: account ? "var(--accent-text)" : "var(--text-muted)" }}>
+              {account && <span className="w-1.5 h-1.5 rounded-full pulse-dot" style={{ background: "var(--price-up)" }} />}
+              <span className="text-[10px]" style={{ color: account ? "var(--text-secondary)" : "var(--text-muted)" }}>
                 {account ? "Live" : "No active account"}
               </span>
             </div>

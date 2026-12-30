@@ -43,13 +43,13 @@ export function AppShell({ children }: AppShellProps) {
       <button
         onClick={toggleFullscreen}
         title={isFullscreen ? "Exit fullscreen (F11)" : "Enter fullscreen (F11)"}
-        className="fixed z-50 flex items-center justify-center rounded-lg transition-all"
+        className="fixed z-50 flex items-center justify-center rounded-full transition-all"
         style={{
           top: 8,
           right: 8,
           width: 26,
           height: 26,
-          background: "rgba(13,18,25,0.75)",
+          background: "var(--bg-panel-alt)",
           border: "1px solid var(--border-subtle)",
           color: "var(--text-muted)",
           backdropFilter: "blur(6px)",
@@ -60,7 +60,7 @@ export function AppShell({ children }: AppShellProps) {
           (e.currentTarget as HTMLElement).style.borderColor = "var(--border-medium)";
         }}
         onMouseLeave={(e) => {
-          (e.currentTarget as HTMLElement).style.background  = "rgba(13,18,25,0.75)";
+          (e.currentTarget as HTMLElement).style.background  = "var(--bg-panel-alt)";
           (e.currentTarget as HTMLElement).style.color       = "var(--text-muted)";
           (e.currentTarget as HTMLElement).style.borderColor = "var(--border-subtle)";
         }}

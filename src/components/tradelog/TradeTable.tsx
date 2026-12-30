@@ -1,4 +1,5 @@
 // ─── TradeTable — lists all trades for the selected account ──────────────────
+import { priceColor } from "../../theme/priceColor";
 import { useWorkspaceScroll } from "../../lib/workspace";
 import { useState, useEffect, useCallback, memo } from "react";
 import { ArrowUpRight, ArrowDownRight, BookOpen, Pencil, Trash2 } from "lucide-react";
@@ -66,9 +67,7 @@ const TradeRow = memo(function TradeRow({
   trade, rowNumber, rowBg, isNewDateGroup, hour12, awaitingConfirm, onEditTrade, onDeleteClick,
 }: TradeRowProps) {
   const pnl      = trade.pnl ?? 0;
-  const isWin    = pnl > 0;
-  const isLoss   = pnl < 0;
-  const pnlColor = isWin ? "#7ed62e" : isLoss ? "#f03a3a" : "var(--text-secondary)";
+  const pnlColor = priceColor(pnl);
 
   return (
     <tr
@@ -113,14 +112,14 @@ const TradeRow = memo(function TradeRow({
         <div className="flex items-center justify-center gap-1.5">
           <div
             className="w-5 h-5 rounded-md flex items-center justify-center"
-            style={{ background: trade.side === "long" ? "rgba(126,214,46,0.12)" : "rgba(240,58,58,0.12)" }}
+            style={{ background: trade.side === "long" ? "var(--price-up-bg)" : "var(--price-down-bg)" }}
           >
             {trade.side === "long"
-              ? <ArrowUpRight size={12} style={{ color: "#7ed62e" }} />
-              : <ArrowDownRight size={12} style={{ color: "#f03a3a" }} />
+              ? <ArrowUpRight size={12} style={{ color: "var(--price-up)" }} />
+              : <ArrowDownRight size={12} style={{ color: "var(--price-down)" }} />
             }
           </div>
-          <span className="text-[12px] font-medium capitalize" style={{ color: trade.side === "long" ? "#7ed62e" : "#f03a3a" }}>
+          <span className="text-[12px] font-medium capitalize" style={{ color: trade.side === "long" ? "var(--price-up)" : "var(--price-down)" }}>
             {trade.side}
           </span>
         </div>
@@ -292,8 +291,7 @@ export function TradeTable({ trades, onNewTrade, onEditTrade, onDeleteTrade }: P
         </div>
         <button
           onClick={onNewTrade}
-          className="px-4 py-2 rounded-lg text-[12px] font-semibold transition-opacity hover:opacity-80"
-          style={{ background: "var(--accent-dim)", color: "var(--accent-text)", border: "1px solid var(--accent-border)" }}
+          className="tm-primary px-4 py-2 text-[12px] font-semibold transition-colors"
         >
           + New Trade
         </button>
@@ -305,7 +303,7 @@ export function TradeTable({ trades, onNewTrade, onEditTrade, onDeleteTrade }: P
     <div ref={scroll} className="flex-1 overflow-auto">
       <table className="w-full border-collapse" style={{ minWidth: 960 }}>
         <thead className="sticky top-0 z-10">
-          <tr style={{ background: "linear-gradient(rgba(255,255,255,0.07), rgba(255,255,255,0.07)), var(--bg-panel)", borderBottom: "2px solid var(--border-medium)" }}>
+          <tr style={{ background: "var(--bg-panel-alt)", borderBottom: "2px solid var(--border-medium)" }}>
             {COL_HEADERS.map((col, i) => (
               <th
                 key={i}

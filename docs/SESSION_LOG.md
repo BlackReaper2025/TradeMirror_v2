@@ -286,3 +286,56 @@ Geoff ran the corrected interactive archive verification and reported Everything
 - Passed TypeScript, 29 Python, 14 Rust and 23 JS tests and both isolated layouts. Mocked exact touches, gaps, repeats, resets, native routing and opt-outs. Verified that MacBook counts update without an in-app card or playback while Desktop retains both.
 - Verified the signed update, backup, installed script and running companion. Mac notifications were on and Telegram remained off. Alert records and hit history were unchanged. No live notification sent for this update. A future authorized Test can confirm the new banner on this Mac.
 - Unstaged on macbook/integration-2026-12-30 at 41d937c. Transfer the supervisor, alert store, companion, profile helper, UI and tests together. Keep local data and credentials off Git.
+
+## 2026-12-30 • MacBook integration session close
+
+- Verified the 90-file integration commit `81543a410a26b0faff86504689880ec51149f8dc` against the live GitHub ref for `macbook/integration-2026-12-30`. HEAD and upstream match with zero divergence. One Mac worktree, no local stash. Earlier unstaged notes for the integration are superseded. The commit includes the Mac installation workflow, chart workspace, indicator favorites and stacks, RSI, recurring levels, approach direction and native notification routing.
+- Final build checks passed for TypeScript, 23 JavaScript, 14 Rust and 29 Python tests, both isolated layouts and the signed Mac update. At close, verified the installed signature, backup archive, bundled script and running companion. Telegram remained off. No new app launch, live alert, sync, migration or Git write during close.
+- Preserved local edits in `AGENTS.md`, `CLAUDE.md` and `.claude/settings.local.json`. Closing documentation remains unstaged. Mac hook configuration matches the template, but trust and dispatch were not verified. No local hook checkpoint was present. Preserve the independent encrypted desktop archive and private Mac backups. Keep credentials and runtime data out of Git.
+- Resume from [PROJECT_STATUS.md](PROJECT_STATUS.md#current-macbook-handoff). If authorized, check one Mac-only Test with Telegram off for one native banner and sound, the approach direction and no duplicate card. Live repeat touches, the 6 PM New York reset and live broker reconciliation remain unverified. Avoid simultaneous monitoring on the other machine.
+
+## 2026-12-30 • TradeMirror visual refresh
+
+- Applied the [Local Biz Legends](https://www.localbizlegends.com/) dark palette, subtle borders, shadows and white controls. Preserved layout, wording, fonts and chart preferences. Gains and losses use each reading's direction independently of the day’s result.
+- Production build, 43 JavaScript tests, 4 Rust device profile tests and both isolated layout profiles passed. A temporary fixture compared 31,060 element and text rectangles against `81543a4` in 25 states with matched clocks and quotes. All positions and sizes matched. Mixed gains, losses and flat values passed color checks.
+- With approval, quit normally, updated and reopened `/Applications/trademirror.app`. Verified the signature, backup, bundled script, running companion and restored fullscreen Analytics view. No manual broker sync or live alert test. Native Windows remains unverified.
+- Work remains unstaged on `macbook/integration-2026-12-30` at `81543a4`. Preserve the existing local edits and include the new `src/theme/priceColor.ts` with the UI files on transfer. Keep private settings, credentials and runtime data local. Next visual check is native Windows after an authorized handoff.
+
+## 2026-12-30 • Selective Geist typography
+
+- Applied Geoff's selected preview to headings and labels only. The Dashboard keeps its original type below 1680 CSS pixels because the timer and stats controls moved at 1600 in WebKit. Added local Geist and its license in `public/fonts/`. No copy, layout, trading or price color changes.
+- Production build, 43 JavaScript tests and both device profiles passed. Temporary Chromium comparisons matched all 31,060 starting positions in 25 states. In 27 isolated Mac WebKit checks, no control changed position or size and no text start moved a rendered pixel. Native Windows remains untested.
+- Updated and reopened `/Applications/trademirror.app` with approval. Verified its signature, archived previous build, embedded font and license, running alert companion and restored fullscreen Analytics chart. No manual broker sync or alert delivery test.
+- Unstaged on `macbook/integration-2026-12-30` at `81543a4`. Keep both new font files with `src/App.css`, `src/theme/priceColor.ts` and the earlier UI edits. Preserve local settings and private data separately. Next visual check is heading alignment on native Windows after authorized transfer.
+
+## 2026-12-30 • Analytics toolbar and collapsible indicator groups
+
+- Displayed chart toolbar labels in Geist while retaining the original button sizing. Favorites and all seven categories now collapse independently from their headers. The workspace remembers each choice and restores horizontal scrolling. All groups default to open.
+- Production build, 43 JavaScript tests and both device profiles passed. Extended `tools/device_layout/check.mjs` for keyboard control, independent groups, closing the whole area, reload and strategy scroll restoration. Separate fixture comparisons found all 1,108 existing button rectangles unchanged across ten Analytics views. Mac WebKit passed 1,428 toolbar button checks across 102 configurations.
+- With approval, updated and reopened `/Applications/trademirror.app`. Verified fullscreen Analytics, toolbar and group controls, installed signature, backup, bundled assets and one running companion. No manual broker sync or live delivery test. Native Windows remains unverified.
+- Unstaged on `macbook/integration-2026-12-30` at `81543a4`. Preserve the Analytics page, device styles, indicator components and regression checks with the earlier theme and font changes. Keep settings, credentials and runtime data local. Next visual check is the native Windows toolbar and group controls after authorized transfer.
+
+## 2026-12-30 • Indicator names and linked structure groups
+
+- Applied local Geist to all eight group headings and 57 indicator names, including Favorites and expanded titles. Either Structure header now toggles both groups and saves one choice. Conflicting older settings open both. Other groups remain independent.
+- The build, 43 JavaScript tests and both device profiles passed. Extended the layout suite to check both controls, reload and independent groups. Isolated tests covered all four previous setting combinations. Nine Mac WebKit and five Chromium comparisons preserved element positions, sizes, line breaks and rendered line starts, including six Favorites copies and an expanded MACD title.
+- With approval, updated and reopened `/Applications/trademirror.app`. Fullscreen Analytics returned with Favorites open and both Structure groups closed as before. Verified the signature, previous build archive, bundled Analytics assets, font, license and one running alert companion. No manual broker sync or delivery test. Native Windows remains untested.
+- Unstaged on `macbook/integration-2026-12-30` at `81543a4`. Preserve the Analytics page, indicator components, regression checks and earlier theme and font changes together. Keep local settings and private data separate. Next check is native Windows label alignment and linked controls after authorized transfer.
+
+## 2026-12-30 • Indicator subtitles and status labels
+
+- Applied Geist to indicator subtitles, badge text and strategy status labels in cards, Favorites and expanded panels. The original text determines line breaks and alignment as cards resize. Scores, counts, timeframe labels, prices and colors are unchanged.
+- Production build, 43 JavaScript tests and both device profiles passed. Temporary fixtures verified 27 subtitles through seven resize steps. Thirteen Mac WebKit and nine Chromium comparisons preserved measured card, badge and button geometry and subtitle wrapping, including five expanded views. Native Windows remains unverified.
+- With approval, updated and reopened `/Applications/trademirror.app`. Verified the signature, previous build archive, embedded assets, one alert companion and restored fullscreen Analytics with six Favorites and the prior group states. No manual broker sync or delivery test.
+- Unstaged on `macbook/integration-2026-12-30` at `81543a4`. Keep the Analytics page and IndicatorFavorites component and CSS with the earlier theme, font and test changes. Preserve private settings and data locally. Next check is native Windows subtitle wrapping and badge alignment after authorized transfer.
+
+## 2026-12-30 • Visual update session close
+
+- Verified local HEAD, upstream and the live GitHub branch `macbook/integration-2026-12-30` at `81543a4`. One worktree, no stashes, nothing staged. The 35 modified files include 27 under `src/`, the layout suite and seven existing documentation or local configuration files. Preserve the three untracked files `src/theme/priceColor.ts`, `public/fonts/Geist.woff2` and `public/fonts/Geist-OFL.txt` with the UI work. Keep private settings, credentials and runtime data out of Git.
+- The [current handoff](PROJECT_STATUS.md#current-macbook-handoff) covers the installed changes and next native Windows checks. The final build, 43 JavaScript tests, both isolated profiles and 22 subtitle and status comparisons passed during this session. At close, verified the installed signature, embedded assets, companion script, previous app archive and a single running Mac companion. No restart, broker sync, delivery test, migration, commit or push during close.
+- The Mac hook configuration matched its template. No checkpoint or pending handoff was present. Hook trust and dispatch remain unverified. Preserve this working tree and independent private backups before any authorized transfer. Avoid simultaneous monitoring on the two machines.
+
+## 2026-12-30 • Visual update Git checkpoint
+
+- Geoff authorized the commit and push on `macbook/integration-2026-12-30`. This checkpoint supersedes the unstaged UI handoff above. It includes the visual changes, price color helper, font and license, device layout checks and four project documents. The previous local and remote tip matched at `81543a4`.
+- Excluded the private Claude settings change and pre-existing Mac-only release notes in `AGENTS.md` and `CLAUDE.md`. Keep those edits and runtime data local. TypeScript and all 43 JavaScript tests passed again. Native Windows layout validation remains the next visual check after an authorized transfer.

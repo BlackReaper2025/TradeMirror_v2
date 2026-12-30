@@ -1,9 +1,12 @@
 # TradeMirror desktop-to-MacBook handoff
 
-Prepared and updated 2026-12-30. **Do not launch the Mac app until the backup,
-restore, path review and startup side effects are checked.**
+## Current MacBook checkout • 2026-12-30
 
-## Current handoff checkpoint
+Resume from `macbook/integration-2026-12-30` in `~/Desktop/TradeMirror_v2`. The visual update follows `81543a4` and includes the UI, layout checks, `src/theme/priceColor.ts`, the Geist font and its license. Verify the branch tip before transfer and preserve local settings separately. See the [current handoff](PROJECT_STATUS.md#current-macbook-handoff) and [installed release](#installed-mac-release-2026-12-30).
+
+The restoration and Mac installation are complete. Preserve the original desktop archive and private Mac backups. Do not repeat the merge or purge. Git excludes runtime data and credentials. Use `npm run update:mac` for the single installation in `/Applications/trademirror.app`. The following desktop steps describe the original transfer.
+
+## Historical desktop checkpoint
 
 - Desktop checkpoint branch: `handoff/desktop-2026-12-30`; source checkpoint
   commit `f10e536c9afad3a37d3b0f1f1df506e743142a05`. Geoff successfully
@@ -247,4 +250,4 @@ The integrated Mac bundle ships just the Python companion script. Its interprete
 
 The verified update in `/Applications/trademirror.app` supersedes the pre-install instructions above. Launch only that installation. The Mac has all required runtime files locally. Expansion can be ejected for TradeMirror. Keep the original encrypted archive and Mac backup. Private recovery snapshots reside under `~/Library/Application Support/TradeMirror Migration`. The Phase 9 folder contains the original application archive, the merged data from before first launch and verified release sources. The automatic updater archive holds the most recent intermediate build. Never open the original build against the migrated database.
 
-The temporary validation lock has been released. On the next normal launch, 14 watching alerts may resume. Six previously triggered alerts stayed triggered. Coordinate monitoring across computers to avoid duplicate delivery.
+The validation lock was released after installation. The Mac companion was running at session close. Verify the current alert state before starting another machine to avoid duplicate notifications.

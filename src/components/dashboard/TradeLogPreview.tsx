@@ -1,3 +1,4 @@
+import { priceColor } from "../../theme/priceColor";
 import React, { useState, useCallback, useEffect } from "react";
 import { ArrowUpRight, ArrowDownRight, Plus, Pencil, Trash2 } from "lucide-react";
 import { Panel } from "../ui/Panel";
@@ -112,12 +113,12 @@ export function TradeLogPreview({ hasAccount, trades, selectedDate, onTradeChang
       <div style={{ position: "relative", height: "100%" }}>
         <div style={{
           position: "absolute", inset: 0, borderRadius: "14px", padding: "1.5px", pointerEvents: "none", zIndex: 1,
-          background: "rgba(255,255,255,0.12)",
+          background: "var(--border-subtle)",
           WebkitMask: "linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)",
           WebkitMaskComposite: "xor",
           maskComposite: "exclude",
         } as React.CSSProperties} />
-        <Panel state className="h-full flex flex-col" style={{ border: "none", borderRadius: "14px", background: "radial-gradient(ellipse at top left, rgba(255,255,255,0.07) 0%, transparent 60%), rgba(8,12,18,0.55)", backdropFilter: "blur(10px)", WebkitBackdropFilter: "blur(10px)", boxShadow: "none" } as React.CSSProperties}>
+        <Panel state className="h-full flex flex-col">
           <div className="relative flex items-center justify-between mb-4">
             <span className="text-[14px] font-semibold uppercase tracking-widest" style={{ color: "var(--text-secondary)" }}>
               Trade History
@@ -130,10 +131,7 @@ export function TradeLogPreview({ hasAccount, trades, selectedDate, onTradeChang
             <button
               disabled={!hasAccount}
               onClick={handleAddClick}
-              className="flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium transition-colors"
-              style={{ color: "var(--text-secondary)", background: "rgba(255,255,255,0.08)", border: "1px solid rgba(255,255,255,0.12)" }}
-              onMouseEnter={e => { (e.currentTarget as HTMLElement).style.background = "rgba(255,255,255,0.15)"; (e.currentTarget as HTMLElement).style.color = "var(--text-primary)"; }}
-              onMouseLeave={e => { (e.currentTarget as HTMLElement).style.background = "rgba(255,255,255,0.08)"; (e.currentTarget as HTMLElement).style.color = "var(--text-secondary)"; }}
+              className="tm-primary flex items-center gap-1 px-2 py-1 text-[11px] font-medium transition-colors"
               title={hasAccount ? "Add trade" : "Add an account in Settings first"}
             >
               <Plus size={11} /> Add Trade
@@ -155,11 +153,11 @@ export function TradeLogPreview({ hasAccount, trades, selectedDate, onTradeChang
                   {/* Side icon */}
                   <div
                     className="w-7 h-7 rounded-lg flex items-center justify-center flex-shrink-0"
-                    style={{ background: isWin ? "var(--accent-dim)" : "rgba(255,255,255,0.06)" }}
+                    style={{ background: trade.side === "long" ? "var(--price-up-bg)" : "var(--price-down-bg)" }}
                   >
                     {trade.side === "long"
-                      ? <ArrowUpRight size={14} style={{ color: isWin ? "var(--accent-text)" : "var(--text-muted)" }} />
-                      : <ArrowDownRight size={14} style={{ color: isWin ? "var(--accent-text)" : "var(--text-muted)" }} />
+                      ? <ArrowUpRight size={14} style={{ color: "var(--price-up)" }} />
+                      : <ArrowDownRight size={14} style={{ color: "var(--price-down)" }} />
                     }
                   </div>
 
@@ -205,7 +203,7 @@ export function TradeLogPreview({ hasAccount, trades, selectedDate, onTradeChang
                   <div className="flex flex-col items-end gap-2 flex-shrink-0">
                     <div
                       className="text-[14px] font-bold tabular-nums"
-                      style={{ color: isWin ? "var(--accent-text)" : "var(--text-secondary)" }}
+                      style={{ color: priceColor(pnl) }}
                     >
                       {pnlStr}
                     </div>

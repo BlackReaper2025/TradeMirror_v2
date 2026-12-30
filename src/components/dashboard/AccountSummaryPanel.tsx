@@ -2,6 +2,7 @@
 // Combined module: Account Balance (top) + Today's P&L + Stats with toggle.
 // Replaces the two separate AccountBalance and StatsPanel cards with one
 // integrated panel that spans both visual areas.
+import { priceColor } from "../../theme/priceColor";
 import { useState } from "react";
 import { TrendingUp, TrendingDown, Trophy, Activity, Layers } from "lucide-react";
 import { Panel } from "../ui/Panel";
@@ -60,7 +61,7 @@ export function AccountSummaryPanel({
 
   // ── Daily range gauge: today's P&L plotted between the daily drawdown
   // limit (loss side) and the daily target (profit side), rather than just
-  // "% of target". Red/green only — no yellow, no in-between state.
+  // "% of target". Flat readings use the neutral text color.
   const todayPnl       = todayStats.totalPnl;
   const dailyDrawdown  = Math.max(0, accountProfile?.dailyDrawdownAmount ?? 0);
   const dailyTarget    = Math.max(0, account.dailyTarget ?? 0);
@@ -79,7 +80,7 @@ export function AccountSummaryPanel({
     gaugeFillLeftPct  = zeroPct - gaugeFillWidthPct;
   }
 
-  const gaugeTextColor = isTodayPos ? "var(--accent-text)" : "#f87171"; // matches Today P&L value styling — bar fill uses this too
+  const gaugeTextColor = priceColor(todayPnl);
   const gaugeLabel = isTodayPos
     ? (dailyTarget   > 0 ? `${Math.min(100, (todayPnl / dailyTarget) * 100).toFixed(0)}% to target` : "—")
     : (dailyDrawdown > 0 ? `${Math.min(100, (Math.abs(todayPnl) / dailyDrawdown) * 100).toFixed(0)}% of drawdown` : "—");
@@ -94,27 +95,27 @@ export function AccountSummaryPanel({
 
   const statRows = [
     { icon: <Trophy size={12} />,       label: "Win Rate",      value: `${s.winRate.toFixed(0)}%`,       color: "var(--text-secondary)" },
-    { icon: <TrendingUp size={12} />,   label: "Avg Win",       value: fmtStat(s.avgWin, "+"),           color: "var(--text-secondary)" },
-    { icon: <TrendingDown size={12} />, label: "Avg Loss",      value: `-${fmtStat(s.avgLoss)}`,         color: "var(--text-secondary)" },
+    { icon: <TrendingUp size={12} />,   label: "Avg Win",       value: fmtStat(s.avgWin, "+"),           color: priceColor(s.avgWin) },
+    { icon: <TrendingDown size={12} />, label: "Avg Loss",      value: `-${fmtStat(s.avgLoss)}`,         color: priceColor(-s.avgLoss) },
     { icon: <Activity size={12} />,     label: "Profit Factor", value: `${s.profitFactor.toFixed(2)}×`,  color: "var(--text-secondary)" },
-    { icon: <TrendingUp size={12} />,   label: "Largest Win",   value: s.largestWin  > 0 ? fmtStat(s.largestWin, "+")   : "—", color: "var(--text-secondary)" },
-    { icon: <TrendingDown size={12} />, label: "Largest Loss",  value: s.largestLoss > 0 ? `-${fmtStat(s.largestLoss)}` : "—", color: "var(--text-secondary)" },
+    { icon: <TrendingUp size={12} />,   label: "Largest Win",   value: s.largestWin  > 0 ? fmtStat(s.largestWin, "+")   : "—", color: priceColor(s.largestWin) },
+    { icon: <TrendingDown size={12} />, label: "Largest Loss",  value: s.largestLoss > 0 ? `-${fmtStat(s.largestLoss)}` : "—", color: priceColor(-s.largestLoss) },
     { icon: <Layers size={12} />,       label: "Total Trades",  value: `${s.tradeCount}`,                color: "var(--text-secondary)" },
   ];
 
   return (
     <div style={{ position: "relative", height: "100%" }}>
 
-      {/* Border-only gradient overlay — CSS mask punches out the interior */}
+      {/* Border-only overlay — CSS mask punches out the interior */}
       <div style={{
         position: "absolute", inset: 0, borderRadius: "14px", padding: "1.5px", pointerEvents: "none", zIndex: 1,
-        background: "rgba(255,255,255,0.12)",
+        background: "var(--border-subtle)",
         WebkitMask: "linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)",
         WebkitMaskComposite: "xor",
         maskComposite: "exclude",
       } as React.CSSProperties} />
 
-    <Panel state className="tm-account-summary h-full flex flex-col gap-0 p-0 overflow-hidden" style={{ border: "none", borderRadius: "14px", background: "radial-gradient(ellipse at top left, rgba(255,255,255,0.07) 0%, transparent 60%), rgba(8,12,18,0.55)", backdropFilter: "blur(10px)", WebkitBackdropFilter: "blur(10px)", boxShadow: "none" } as React.CSSProperties}>
+    <Panel state className="tm-account-summary h-full flex flex-col gap-0 p-0 overflow-hidden">
 
       {/* ══ ACCOUNT BALANCE ══════════════════════════════════════════════════ */}
       <div
@@ -131,9 +132,9 @@ export function AccountSummaryPanel({
           </div>
           <div
             className="flex items-center gap-1.5 px-2 py-0.5 rounded-full"
-            style={{ background: "var(--accent-dim)", border: "1px solid var(--accent-border)" }}
+            style={{ background: "var(--bg-base)", border: "1px solid var(--border-medium)" }}
           >
-            <span className="w-1.5 h-1.5 rounded-full pulse-dot" style={{ background: "var(--accent)" }} />
+            <span className="w-1.5 h-1.5 rounded-full pulse-dot" style={{ background: "var(--price-up)" }} />
             <span className="text-[10px] font-medium" style={{ color: "var(--accent-text)" }}>Live</span>
           </div>
         </div>
@@ -154,11 +155,11 @@ export function AccountSummaryPanel({
         {/* All-time gain */}
         <div className="flex items-center gap-1.5 mt-1.5">
           {allTimeIsPos
-            ? <TrendingUp size={12} style={{ color: "var(--accent)" }} />
-            : <TrendingDown size={12} color="#f87171" />}
+            ? <TrendingUp size={12} style={{ color: priceColor(allTimeGain) }} />
+            : <TrendingDown size={12} color="var(--price-down)" />}
           <span
             className="text-[12px] font-medium tabular-nums"
-            style={{ color: allTimeIsPos ? "var(--accent-text)" : "#f87171" }}
+            style={{ color: priceColor(allTimeGain) }}
           >
             {allTimeIsPos ? "+" : ""}{fmtUSD(allTimeGain, 0)}
           </span>
@@ -184,7 +185,7 @@ export function AccountSummaryPanel({
           <div>
             <div
               className="text-[26px] font-bold tabular-nums leading-none"
-              style={{ color: isPosToday ? "var(--accent-text)" : "#f87171" }}
+              style={{ color: priceColor(pnl) }}
             >
               {isPosToday ? "+" : ""}{fmtUSD(pnl)}
             </div>
@@ -258,7 +259,7 @@ export function AccountSummaryPanel({
                   onClick={() => setPeriod(p)}
                   className="px-2 py-0.5 rounded-md text-[9px] font-semibold tracking-wide transition-all"
                   style={{
-                    background: isActive ? "rgba(255,255,255,0.08)" : "transparent",
+                    background: isActive ? "var(--accent-dim)" : "transparent",
                     border:     isActive ? "1px solid rgba(255,255,255,0.15)" : "1px solid transparent",
                     color:      isActive ? "var(--text-primary)" : "var(--text-muted)",
                   }}

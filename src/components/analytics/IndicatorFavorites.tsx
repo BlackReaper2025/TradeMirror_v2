@@ -1,22 +1,132 @@
-import { rememberScroll } from "../../lib/workspace";
-import { useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from "react";
-import { ChevronLeft, ChevronRight, Plus, Search, Star } from "lucide-react";
+import { readWorkspace, rememberScroll, useWorkspaceFlag, useWorkspaceScroll, useWorkspaceState } from "../../lib/workspace";
+import { useId, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from "react";
+import { ChevronDown, ChevronLeft, ChevronRight, Plus, Search, Star } from "lucide-react";
 import "./IndicatorFavorites.css";
 
 type Indicator = { id: string; label: string };
 type Selection = { favorites: string[]; onToggle: (id: string) => void };
 type Group = { label: string; indicators: Indicator[] };
 
-export function IndicatorSection({ label, style, actions, children }: {
-  label: string; style?: CSSProperties; actions?: ReactNode; children: ReactNode;
+export function IndicatorWord({ word }: { word: string }) {
+  return <span className="tm-indicator-word" data-word={word}><bdi>{word}</bdi></span>;
+}
+
+// Measure the original label as one run. Keep its word widths for wrapping
+// while drawing the visible letters in Geist, including in narrow Favorites.
+export function IndicatorName({ label, className = "", style, suffix = "" }: {
+  label: string; className?: string; style?: CSSProperties; suffix?: string;
 }) {
   return (
-    <section className="tm-indicator-section" aria-label={label} style={style}>
+    <span className={`tm-indicator-name ${className}`} style={style} data-label={label + suffix}>
+      <span>
+        {label.split(/(\s+)/).map((word, index) => word.trim() ? <IndicatorWord key={index} word={word} /> : word)}
+        {suffix}
+      </span>
+    </span>
+  );
+}
+
+// The existing clamped text determines the card height, line breaks and
+// alignment. Paint each visible line once so the ellipsis uses the same font.
+export function IndicatorSubtitle({ label, className, style }: {
+  label: string; className: string; style: CSSProperties;
+}) {
+  const source = useRef<HTMLSpanElement>(null);
+  const display = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    const element = source.current!;
+    const layer = display.current!;
+    const observer = new ResizeObserver(() => {
+      const text = element.firstChild;
+      if (!text || text.nodeType !== Node.TEXT_NODE) return;
+      const box = element.getBoundingClientRect();
+      const limit = Number(getComputedStyle(element).webkitLineClamp);
+      const range = document.createRange();
+      const rows: { top: number; left: number; text: string }[] = [];
+      for (const match of label.matchAll(/\S+/g)) {
+        range.setStart(text, match.index);
+        range.setEnd(text, match.index + match[0].length);
+        const { top, left } = range.getBoundingClientRect();
+        const last = rows[rows.length - 1];
+        if (last && Math.abs(top - last.top) < 1) {
+          last.text += " " + match[0];
+        } else if (last && rows.length === limit) {
+          last.text += "…";
+          break;
+        } else {
+          rows.push({ top, left, text: match[0] });
+        }
+      }
+      layer.replaceChildren(...rows.map(row => {
+        const line = document.createElement("span");
+        line.style.paddingInlineStart = (row.left - box.left) + "px";
+        line.dataset.text = row.text;
+        return line;
+      }));
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [label]);
+
+  return (
+    <span ref={source} className={className} style={style}>
+      {label}<span ref={display} className="tm-subtitle-lines" aria-hidden="true" />
+    </span>
+  );
+}
+
+const sectionKey = (label: string) => `analytics.indicators.${label}.collapsed`;
+type Disclosure = { id: string; controls?: string; state: ReturnType<typeof useWorkspaceFlag> };
+
+// These sections share a row. If the older settings disagree, show both.
+export function useStructureRow(): Partial<Record<string, Disclosure>> {
+  const id = useId();
+  const labels = ["Price Structure", "Regime & Structure"];
+  const state = useWorkspaceState(sectionKey("structureRow"), false, value =>
+    typeof value === "boolean" ? value : labels.every(label => readWorkspace(sectionKey(label)) === true));
+  const controls = `${id}-price ${id}-regime`;
+  return {
+    [labels[0]]: { id: `${id}-price`, controls, state },
+    [labels[1]]: { id: `${id}-regime`, controls, state },
+  };
+}
+
+type SectionProps = {
+  label: string; style?: CSSProperties; actions?: ReactNode; children: ReactNode;
+};
+
+export function IndicatorSection({ linked, ...props }: SectionProps & { linked?: Disclosure }) {
+  return linked ? <SectionBody {...props} disclosure={linked} /> : <StandaloneSection {...props} />;
+}
+
+function StandaloneSection(props: SectionProps) {
+  const id = useId();
+  const state = useWorkspaceFlag(sectionKey(props.label), false);
+  return <SectionBody {...props} disclosure={{ id, state }} />;
+}
+
+function SectionBody({ label, style, actions, children, disclosure }: SectionProps & { disclosure: Disclosure }) {
+  const [collapsed, setCollapsed] = disclosure.state;
+  const action = `${collapsed ? "Expand" : "Collapse"} ${label}`;
+  // Favorites and Strategies own their scrollable strips. The other groups scroll here.
+  const restoreGrid = useWorkspaceScroll(`indicators.${label}`, !actions && !collapsed);
+  return (
+    <section className="tm-indicator-section" aria-label={label}
+      style={collapsed ? { ...style, alignSelf: "flex-start" } : style}>
       <header>
-        <h3>{label}</h3>
-        {actions}
+        <h3>
+          <button type="button" className="tm-indicator-disclosure" aria-expanded={!collapsed}
+            aria-controls={disclosure.controls ?? disclosure.id}
+            aria-description={disclosure.controls ? "Toggles both structure groups" : undefined}
+            aria-label={action} title={action} onClick={() => setCollapsed(v => !v)}>
+            <ChevronDown size={13} aria-hidden /><IndicatorName label={label} />
+          </button>
+        </h3>
+        {!collapsed && actions}
       </header>
-      {children}
+      <div id={disclosure.id} hidden={collapsed} ref={restoreGrid} className={actions ? undefined : "tm-indicator-grid"}>
+        {!collapsed && children}
+      </div>
     </section>
   );
 }
@@ -213,11 +323,11 @@ function visibleStrategies(row: HTMLElement) {
 }
 
 export function StrategyStrip({ count, children }: { count: number; children: ReactNode }) {
-  const strip = useRef<HTMLDivElement>(null);
+  const [row, setRow] = useState<HTMLDivElement | null>(null);
   const [range, setRange] = useState({ first: 1, last: count });
 
   useLayoutEffect(() => {
-    const row = strip.current!;
+    if (!row) return;
     const forget = rememberScroll(row, "strategies");
     const measure = () => {
       const { first: start, last: end } = visibleStrategies(row);
@@ -229,10 +339,10 @@ export function StrategyStrip({ count, children }: { count: number; children: Re
     for (const card of row.children) observer.observe(card);
     row.addEventListener("scroll", measure);
     return () => { forget(); row.removeEventListener("scroll", measure); observer.disconnect(); };
-  }, [count]);
+  }, [count, row]);
 
   const page = (direction: number) => {
-    const row = strip.current!;
+    if (!row) return;
     // Multiple clicks may arrive before the previous scroll event is delivered.
     const { first, last } = visibleStrategies(row);
     const size = last - first + 1;
@@ -253,7 +363,7 @@ export function StrategyStrip({ count, children }: { count: number; children: Re
         </button>
       </div>
     }>
-      <div className="tm-indicator-strip tm-strategies-strip" ref={strip} tabIndex={0} role="group"
+      <div className="tm-indicator-strip tm-strategies-strip" ref={setRow} tabIndex={0} role="group"
         aria-label="Strategy stacks">{children}</div>
     </IndicatorSection>
   );
@@ -262,18 +372,18 @@ export function StrategyStrip({ count, children }: { count: number; children: Re
 export function IndicatorFavorites({ groups, favorites, onToggle, onReorder, children }: Selection & {
   groups: Group[]; onReorder: (next: string[]) => void; children: ReactNode;
 }) {
-  const strip = useRef<HTMLDivElement>(null);
+  const [strip, setStrip] = useState<HTMLDivElement | null>(null);
   const reorder = useFavoriteReorder(favorites, onReorder);
   const [overflow, setOverflow] = useState(false);
   const previousCount = useRef(favorites.length);
   const hasFavorites = favorites.length > 0;
 
   useLayoutEffect(() => {
-    if (strip.current && hasFavorites) return rememberScroll(strip.current, "favorites");
-  }, [hasFavorites]);
+    if (strip && hasFavorites) return rememberScroll(strip, "favorites");
+  }, [hasFavorites, strip]);
 
   useLayoutEffect(() => {
-    const el = strip.current;
+    const el = strip;
     if (!el) return;
     const measure = () => setOverflow(el.scrollWidth > el.clientWidth + 1);
     measure();
@@ -282,7 +392,7 @@ export function IndicatorFavorites({ groups, favorites, onToggle, onReorder, chi
     const observer = new ResizeObserver(measure);
     observer.observe(el);
     return () => observer.disconnect();
-  }, [favorites]);
+  }, [favorites, strip]);
 
   return (
     <IndicatorSection label="Favorites" style={{ marginBottom: 10 }} actions={<>
@@ -290,15 +400,15 @@ export function IndicatorFavorites({ groups, favorites, onToggle, onReorder, chi
       {favorites.length === 0 && <span>Star an indicator to keep a copy here.</span>}
       {favorites.length > 1 && <span>Drag the handles to reorder.</span>}
       {overflow && <div className="tm-indicator-scroll">
-        <button type="button" aria-label="Previous favorites" onClick={() => strip.current?.scrollBy({ left: -strip.current.clientWidth * 0.8 })}>
+        <button type="button" aria-label="Previous favorites" onClick={() => strip?.scrollBy({ left: -strip.clientWidth * 0.8 })}>
           <ChevronLeft size={14} />
         </button>
-        <button type="button" aria-label="Next favorites" onClick={() => strip.current?.scrollBy({ left: strip.current.clientWidth * 0.8 })}>
+        <button type="button" aria-label="Next favorites" onClick={() => strip?.scrollBy({ left: strip.clientWidth * 0.8 })}>
           <ChevronRight size={14} />
         </button>
       </div>}
     </>}>
-      <div className="tm-indicator-strip tm-favorites-strip" ref={strip} {...reorder}>{children}</div>
+      <div className="tm-indicator-strip tm-favorites-strip" ref={setStrip} {...reorder}>{children}</div>
     </IndicatorSection>
   );
 }

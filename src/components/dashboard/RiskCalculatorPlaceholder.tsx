@@ -17,16 +17,16 @@ function fmt(n: number, decimals = 2) {
 // ─── sub-components ───────────────────────────────────────────────────────────
 
 function DirBtn({
-  label, active, onClick,
-}: { label: string; active: boolean; onClick: () => void }) {
+  label, active, side, onClick,
+}: { label: string; active: boolean; side: "up" | "down"; onClick: () => void }) {
   return (
     <button
       onClick={onClick}
-      className="flex-1 py-1 rounded-lg text-[12px] font-semibold transition-colors"
+      className="flex-1 py-1 rounded-full text-[12px] font-semibold transition-colors"
       style={{
-        background: active ? "var(--accent-dim)" : "rgba(255,255,255,0.06)",
-        border:     active ? "1px solid var(--accent-border)" : "1px solid rgba(255,255,255,0.10)",
-        color:      active ? "var(--accent-text)" : "var(--text-secondary)",
+        background: active ? `var(--price-${side}-bg)` : "var(--bg-panel-alt)",
+        border:     active ? `1px solid var(--price-${side}-border)` : "1px solid var(--border-medium)",
+        color:      active ? `var(--price-${side})` : "var(--text-secondary)",
       }}
     >
       {label}
@@ -49,12 +49,12 @@ function FieldInput({
         placeholder={placeholder ?? "0.00"}
         className="w-full px-2.5 py-1 rounded-lg text-[12px] tabular-nums outline-none"
         style={{
-          background: "rgba(255,255,255,0.05)",
-          border: "1px solid rgba(255,255,255,0.10)",
+          background: "var(--bg-base)",
+          border: "1px solid var(--border-medium)",
           color: "var(--text-primary)",
         }}
-        onFocus={e => { (e.currentTarget as HTMLInputElement).style.borderColor = "rgba(255,255,255,0.28)"; }}
-        onBlur={e  => { (e.currentTarget as HTMLInputElement).style.borderColor = "rgba(255,255,255,0.10)"; }}
+        onFocus={e => { (e.currentTarget as HTMLInputElement).style.borderColor = "var(--accent-border)"; }}
+        onBlur={e  => { (e.currentTarget as HTMLInputElement).style.borderColor = "var(--border-medium)"; }}
       />
     </div>
   );
@@ -66,10 +66,10 @@ function ChipBtn({
   return (
     <button
       onClick={onClick}
-      className="flex-1 py-1 rounded text-[10px] font-semibold transition-colors"
+      className="flex-1 py-1 rounded-full text-[10px] font-semibold transition-colors"
       style={{
-        background: active ? "var(--accent-dim)" : "rgba(255,255,255,0.10)",
-        border: `1px solid ${active ? "var(--accent-border)" : "rgba(255,255,255,0.18)"}`,
+        background: active ? "var(--accent-dim)" : "var(--bg-panel-alt)",
+        border: `1px solid ${active ? "var(--accent-border)" : "var(--border-medium)"}`,
         color: active ? "var(--accent-text)" : "var(--text-secondary)",
       }}
     >
@@ -158,7 +158,7 @@ export function RiskCalculatorPlaceholder() {
     <div style={{ position: "relative", height: "100%" }}>
       <div style={{
         position: "absolute", inset: 0, borderRadius: "14px", padding: "1.5px", pointerEvents: "none", zIndex: 1,
-        background: "rgba(255,255,255,0.12)",
+        background: "var(--border-subtle)",
         WebkitMask: "linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)",
         WebkitMaskComposite: "xor",
         maskComposite: "exclude",
@@ -166,7 +166,6 @@ export function RiskCalculatorPlaceholder() {
       <Panel
         state
         className="h-full flex flex-col gap-0 p-0 overflow-hidden"
-        style={{ border: "none", borderRadius: "14px", background: "radial-gradient(ellipse at top left, rgba(255,255,255,0.07) 0%, transparent 60%), rgba(8,12,18,0.55)", backdropFilter: "blur(10px)", WebkitBackdropFilter: "blur(10px)", boxShadow: "none" } as React.CSSProperties}
       >
 
         {/* ── Header ── */}
@@ -179,10 +178,10 @@ export function RiskCalculatorPlaceholder() {
           </span>
           <button
             onClick={handleReset}
-            className="flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] font-medium transition-colors"
-            style={{ color: "var(--text-secondary)", background: "rgba(255,255,255,0.10)", border: "1px solid rgba(255,255,255,0.18)" }}
-            onMouseEnter={e => { (e.currentTarget as HTMLElement).style.color = "var(--text-primary)"; (e.currentTarget as HTMLElement).style.background = "rgba(255,255,255,0.18)"; }}
-            onMouseLeave={e => { (e.currentTarget as HTMLElement).style.color = "var(--text-secondary)"; (e.currentTarget as HTMLElement).style.background = "rgba(255,255,255,0.10)"; }}
+            className="flex items-center gap-1 px-2 py-1 rounded-full text-[10px] font-medium transition-colors"
+            style={{ color: "var(--text-secondary)", background: "var(--bg-panel-alt)", border: "1px solid var(--border-medium)" }}
+            onMouseEnter={e => { (e.currentTarget as HTMLElement).style.color = "var(--text-primary)"; (e.currentTarget as HTMLElement).style.background = "var(--bg-hover)"; }}
+            onMouseLeave={e => { (e.currentTarget as HTMLElement).style.color = "var(--text-secondary)"; (e.currentTarget as HTMLElement).style.background = "var(--bg-panel-alt)"; }}
           >
             <RotateCcw size={10} /> Reset
           </button>
@@ -193,8 +192,8 @@ export function RiskCalculatorPlaceholder() {
 
           {/* Direction */}
           <div className="flex gap-2">
-            <DirBtn label="▲  Long"  active={direction === "long"}  onClick={() => setDirection("long")}  />
-            <DirBtn label="▼  Short" active={direction === "short"} onClick={() => setDirection("short")} />
+            <DirBtn side="up" label="▲  Long"  active={direction === "long"}  onClick={() => setDirection("long")}  />
+            <DirBtn side="down" label="▼  Short" active={direction === "short"} onClick={() => setDirection("short")} />
           </div>
 
           {/* Entry + Stop Loss side by side */}
@@ -239,9 +238,9 @@ export function RiskCalculatorPlaceholder() {
               onChange={e => setRiskVal(e.target.value)}
               placeholder={riskMode === "$" ? "0.00" : "0.00%"}
               className="w-full px-2.5 py-1 rounded-lg text-[12px] tabular-nums outline-none"
-              style={{ background: "rgba(255,255,255,0.05)", border: "1px solid rgba(255,255,255,0.10)", color: "var(--text-primary)" }}
-              onFocus={e => { (e.currentTarget as HTMLInputElement).style.borderColor = "rgba(255,255,255,0.28)"; }}
-              onBlur={e  => { (e.currentTarget as HTMLInputElement).style.borderColor = "rgba(255,255,255,0.10)"; }}
+              style={{ background: "var(--bg-base)", border: "1px solid var(--border-medium)", color: "var(--text-primary)" }}
+              onFocus={e => { (e.currentTarget as HTMLInputElement).style.borderColor = "var(--accent-border)"; }}
+              onBlur={e  => { (e.currentTarget as HTMLInputElement).style.borderColor = "var(--border-medium)"; }}
             />
 
             {/* Quick-select presets */}
@@ -276,17 +275,17 @@ export function RiskCalculatorPlaceholder() {
                 </span>
               </div>
             </div>
-            <div style={{ height: 1, background: "rgba(255,255,255,0.05)" }} />
+            <div style={{ height: 1, background: "var(--border-subtle)" }} />
             <div className="flex gap-3">
               <div className="flex-1 flex flex-col gap-0.5">
                 <span className="text-[10px] font-semibold uppercase tracking-wider" style={{ color: "var(--text-muted)" }}>Max Loss</span>
-                <span className="text-[12px] font-semibold tabular-nums" style={{ color: stats?.maxLoss ? "var(--text-secondary)" : "var(--text-primary)" }}>
+                <span className="text-[12px] font-semibold tabular-nums" style={{ color: stats?.maxLoss ? "var(--price-down)" : "var(--text-primary)" }}>
                   {stats?.maxLoss ? `-$${fmt(stats.maxLoss)}` : "—"}
                 </span>
               </div>
               <div className="flex-1 flex flex-col gap-0.5">
                 <span className="text-[10px] font-semibold uppercase tracking-wider" style={{ color: "var(--text-muted)" }}>Max Gain</span>
-                <span className="text-[12px] font-semibold tabular-nums" style={{ color: stats?.maxGain ? "var(--accent-text)" : "var(--text-primary)" }}>
+                <span className="text-[12px] font-semibold tabular-nums" style={{ color: stats?.maxGain ? "var(--price-up)" : "var(--text-primary)" }}>
                   {stats?.maxGain ? `+$${fmt(stats.maxGain)}` : "—"}
                 </span>
               </div>

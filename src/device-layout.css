@@ -48,13 +48,25 @@
 }
 .tm-chart-toggle { padding: 4px var(--tm-control-pad, 5px); }
 .tm-overlay-trigger {
+  border-radius: 999px;
   display: flex;
   gap: 3px;
   align-items: center;
   padding: 4px var(--tm-control-pad, 6px);
 }
 .tm-overlay-trigger[aria-expanded="true"] svg { transform: rotate(180deg); }
-.tm-overlay-short, .tm-chart-toggle svg { display: none; }
+.tm-tool-label { position: relative; }
+.tm-tool-label::before { content: attr(data-label); visibility: hidden; }
+.tm-tool-label > bdi,
+.tm-chart-toggle[data-short]::before {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  font-family: var(--tm-label-font);
+  pointer-events: none;
+}
+.tm-overlay-short, .tm-overlay-tiny, .tm-chart-toggle svg { display: none; }
 .tm-overlay-active {
   padding-inline-start: 5px;
   border-inline-start: 1px solid var(--accent-border);
@@ -73,11 +85,6 @@
 .tm-overlay-trigger:hover, .tm-overlay-panel button:enabled:hover {
   color: var(--text-primary);
   border-color: var(--text-secondary);
-}
-.tm-overlay-trigger[data-overlay="Lines"], .tm-overlay-panel[data-overlay="Lines"] {
-  --accent-dim: rgba(59, 130, 246, .16);
-  --accent-border: #3b82f6;
-  --accent-text: #60a5fa;
 }
 .tm-chart-intervals [aria-pressed="true"], .tm-overlay-trigger:is([data-active="true"], [aria-expanded="true"]),
 .tm-zone-intervals [aria-pressed="true"], .tm-overlay-panel .tm-trend-interval[aria-pressed="true"] {
@@ -122,18 +129,20 @@
 @container chart-controls (max-width: 455px) {
   .tm-overlay-trigger { font-size: 8px; }
   .tm-overlay-trigger[data-overlay="Lines"] .tm-overlay-short { display: none; }
-  .tm-overlay-trigger[data-overlay="Lines"]::before { content: "TL"; }
+  .tm-overlay-tiny { display: inline; }
 }
 @container chart-tools (max-width: 450px) {
   .tm-chart-toggle { --tm-control-pad: 3px; --tm-control-spacing: normal; }
 }
 @container chart-tools (max-width: 377px) {
   .tm-chart-toggle[data-short] span { display: none; }
-  .tm-chart-toggle[data-short]::after { content: attr(data-short); }
+  .tm-chart-toggle[data-short] { position: relative; }
+  .tm-chart-toggle[data-short]::after { content: attr(data-short); visibility: hidden; }
+  .tm-chart-toggle[data-short]::before { content: attr(data-short); }
 }
 @container chart-tools (max-width: 265px) {
   .tm-chart-toggle { display: grid; place-items: center; padding: 0; width: 24px; height: 24px; flex: none; }
-  .tm-chart-toggle span, .tm-chart-toggle[data-short]::after { display: none; }
+  .tm-chart-toggle span, .tm-chart-toggle[data-short]::before, .tm-chart-toggle[data-short]::after { display: none; }
   .tm-chart-toggle svg { display: block; }
 }
 @container chart-tools (max-width: 185px) {

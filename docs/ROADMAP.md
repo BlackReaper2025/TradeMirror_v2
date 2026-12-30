@@ -8,18 +8,18 @@ Updated 2026-12-30. Priorities derive from `AGENTS.md`, `Project.md` and the ver
 - [x] Establish persistent startup/close memory documents; preserve historical Claude documentation.
 - [x] Prepare and locally test portable memory lifecycle hook commands, deduplication and metadata checkpoints.
 - [x] Desktop: confirm Codex CLI 0.180.0 supports hooks, install the matching project configuration, explicitly trust all three hooks, pass isolated lifecycle tests and independently verify the actual SessionEnd checkpoint.
-- [ ] Verify SessionStart and Stop dispatch separately if needed (the current checkpoint intentionally retains only the latest event); on MacBook, confirm the CLI/version, project configuration, explicit trust and actual checkpoint. See [setup guide](../tools/project_memory/README.md); keep the manual memory workflow as fallback.
+- [ ] Verify MacBook hook trust and actual lifecycle dispatch. CLI and project configuration were checked. Continue manual memory maintenance. See the [setup guide](../tools/project_memory/README.md).
 - [x] Rotate the revoked OANDA credential locally in both existing backend and companion runtime sources; matching effective configuration verified, other settings preserved.
-- [x] Verify OANDA live authentication and market data without order operations (Geoff reported the desktop verification working on 2026-12-30 after correcting transcription and synchronizing both sources). Agent-side network checks remained blocked; no app runtime test, alert delivery or order operation performed. Repeat read-only verification after MacBook credential provisioning. Do not expose or store the token in project memory.
+- [x] Verify OANDA authentication and market data read access. Mac streaming was confirmed during pre-install checks. Live broker reconciliation is a separate gate.
 - [x] Review and explicitly checkpoint the primary working-tree source changes, including migration 10, memory and hook configuration. Geoff pushed the 33-file dedicated handoff branch and Codex independently confirmed GitHub matches local commit `f10e536`; main unchanged.
 - [ ] Validate recovery of archived Claude worktrees, stash and both excluded local settings files when needed. Do not automatically merge, clean or discard unfinished work.
 - [x] Inventory actual desktop runtime files, app data, linked worktrees, stash, secret mechanisms and portability issues; prepare encrypted backup and explicit Git checkpoint commands in [MACBOOK_TRANSFER.md](MACBOOK_TRANSFER.md).
 - [x] Create encrypted independent desktop archive containing repository/worktrees/stash, runtime files, DB/WAL/SHM and screenshots; user screenshot confirms successful creation.
 - [x] Verify archive integrity using 7-Zip 18.05 without the bare test `-p` switch; Geoff reported the corrected test returned Everything is Ok. Agent cannot independently access E:.
-- [ ] Verify the actual target restoration, consistent portable DB including committed WAL, screenshot linkage, UI preferences/export and any separately stored data before retiring the desktop copy.
-- [ ] On MacBook: verify actual project path, revision and working tree, dependencies/toolchain (Node, Rust, Tauri prerequisites, Python requests/dotenv and timezone support), correct local database and screenshot paths, securely provision the legitimate runtime credentials, and inspect startup side effects before launch. Do not assume Windows paths or compiled binaries transfer.
-- [ ] Establish a baseline build/test plan. Confirm Git state, migration ledger, data integrity, UI compatibility and separately authorized read-only integration checks; record actual results.
-- [ ] Complete native DESKTOP/MACBOOK UI acceptance after the approved device-profile implementation and isolated browser checks. Use [DEVICE_LAYOUT.md](DEVICE_LAYOUT.md); preserve existing desktop appearance, validate MacBook viewport/controls, resize/fullscreen, and do not launch on the restored Mac until its separate safety checks are complete.
+- [x] Validate the authorized Mac data merge using a consistent SQLite snapshot with WAL, image linkage checks, rollback rehearsal and final database comparison. Preserve the excluded desktop history and private backups.
+- [x] Verify the Mac checkout, local runtime, release build, installation path and companion. The Mac integration checkpoint `81543a4` was verified on GitHub. See [MACBOOK_TRANSFER.md](MACBOOK_TRANSFER.md).
+- [x] Record the Mac build, migration ledger, data integrity, isolated layout and read-only integration baselines in [SESSION_LOG.md](SESSION_LOG.md).
+- [ ] Complete remaining native acceptance on both platforms using [DEVICE_LAYOUT.md](DEVICE_LAYOUT.md). Mac launch, navigation, chart and capture checks passed. Windows native acceptance and the final Mac-only notification flow still need validation.
 
 ## Immediate development phase — stabilize the foundation
 

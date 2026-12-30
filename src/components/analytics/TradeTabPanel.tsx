@@ -300,8 +300,7 @@ export function TradeTabPanel({ pair }: { pair: string }) {
         <button
           onClick={handlePlaceTrade}
           disabled={!canPlace}
-          className="w-full py-2 rounded-md text-[11px] font-bold uppercase tracking-wide transition-all disabled:opacity-40"
-          style={{ background: "var(--accent-dim)", border: "1px solid var(--accent-border)", color: "var(--accent-text)" }}
+          className="tm-primary w-full py-2 text-[11px] font-bold uppercase tracking-wide transition-all disabled:opacity-40"
         >
           {saving ? "Checking…" : "Place Trade (Planning Mode)"}
         </button>
@@ -347,7 +346,7 @@ export function TradeTabPanel({ pair }: { pair: string }) {
             <button
               key={s}
               onClick={() => setSide(s)}
-              className="flex-1 py-1.5 rounded-md text-[11px] font-bold uppercase transition-all"
+              className="flex-1 py-1.5 rounded-full text-[11px] font-bold uppercase transition-all"
               style={{
                 background: side === s ? (s === "buy" ? "rgba(74,222,128,0.18)" : "rgba(248,113,113,0.18)") : "var(--bg-panel-alt)",
                 border: side === s ? `1px solid ${s === "buy" ? "#4ade80" : "#f87171"}` : "1px solid var(--border-subtle)",
@@ -364,7 +363,7 @@ export function TradeTabPanel({ pair }: { pair: string }) {
             <button
               key={t}
               onClick={() => setOrderType(t)}
-              className="flex-1 py-1 rounded-md text-[10px] font-semibold capitalize transition-all"
+              className="flex-1 py-1 rounded-full text-[10px] font-semibold capitalize transition-all"
               style={{
                 background: orderType === t ? "var(--accent-dim)" : "var(--bg-panel-alt)",
                 border: orderType === t ? "1px solid var(--accent-border)" : "1px solid var(--border-subtle)",

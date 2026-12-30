@@ -6,13 +6,13 @@ interface PanelProps {
   className?: string;
   style?: CSSProperties;
   glow?: boolean;   // legacy: accent border + glow, no bg tint
-  state?: boolean;  // hero panel: tinted bg + stronger glow — reacts to theme state
+  state?: boolean;  // Dashboard card with its own border overlay
   padded?: boolean; // default true
   onClick?: () => void;
 }
 
 /**
- * Base glass panel — the fundamental building block for all dashboard cards.
+ * Shared panel surface for dashboard cards and forms.
  * All colors come from CSS custom properties so the dynamic theme works automatically.
  */
 export function Panel({ children, className, style, glow = false, state = false, padded = true, onClick }: PanelProps) {
