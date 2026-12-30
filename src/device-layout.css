@@ -1,8 +1,212 @@
-/* DESKTOP keeps the existing declarations and geometry. All layout tokens
-   below are opt-in for MACBOOK; viewport queries refine that profile only. */
+/* Shared toolbar styles use the available chart width. Device layout tokens
+   and viewport queries below apply only to the MACBOOK profile. */
 .tm-trade-scroll { display: contents; }
 .tm-trade-panel { overflow-y: auto; }
-.tm-chart-toolbar { overflow-x: auto; }
+/* Keep the chart controls together. Size them to the tile, independent of
+   the device profile, sidebar, and whether the price panel is visible. */
+.tm-chart-toolbar {
+  container: chart-toolbar / inline-size;
+  min-width: 0;
+  overflow-x: auto;
+  white-space: nowrap;
+  gap: 5px;
+}
+.tm-chart-controls {
+  container: chart-controls / inline-size;
+  display: flex;
+  align-items: center;
+  flex: 1;
+  gap: 5px;
+  overflow-x: auto;
+  min-height: 34px;
+}
+.tm-chart-toolbar-group, .tm-chart-quote {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+}
+.tm-chart-toggle, .tm-overlay-trigger, .tm-overlay-heading {
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: var(--tm-control-spacing, .08em);
+  text-transform: uppercase;
+}
+.tm-chart-separator { height: 18px; width: 1px; background: var(--border-medium); flex: none; }
+.tm-chart-quote {
+  margin-left: auto;
+  gap: 6px;
+  padding-inline: 6px;
+  border-left: 1px solid var(--border-medium);
+}
+.tm-overlay-trigger, .tm-overlay-panel button {
+  border-radius: 8px;
+  background: var(--bg-panel-alt);
+  border: 1px solid var(--border-medium);
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.tm-chart-toggle { padding: 4px var(--tm-control-pad, 5px); }
+.tm-overlay-trigger {
+  display: flex;
+  gap: 3px;
+  align-items: center;
+  padding: 4px var(--tm-control-pad, 6px);
+}
+.tm-overlay-trigger[aria-expanded="true"] svg { transform: rotate(180deg); }
+.tm-overlay-short, .tm-chart-toggle svg { display: none; }
+.tm-overlay-active {
+  padding-inline-start: 5px;
+  border-inline-start: 1px solid var(--accent-border);
+  letter-spacing: normal;
+  word-spacing: 2px;
+  line-height: 1.25;
+  color: var(--text-primary);
+}
+/* The active timeframes keep their full labels. Fit the other tools into
+   the space left after the two overlay buttons and the chart interval. */
+.tm-chart-tools {
+  flex: 1;
+  min-width: 0;
+  container: chart-tools / inline-size;
+}
+.tm-overlay-trigger:hover, .tm-overlay-panel button:enabled:hover {
+  color: var(--text-primary);
+  border-color: var(--text-secondary);
+}
+.tm-overlay-trigger[data-overlay="Lines"], .tm-overlay-panel[data-overlay="Lines"] {
+  --accent-dim: rgba(59, 130, 246, .16);
+  --accent-border: #3b82f6;
+  --accent-text: #60a5fa;
+}
+.tm-chart-intervals [aria-pressed="true"], .tm-overlay-trigger:is([data-active="true"], [aria-expanded="true"]),
+.tm-zone-intervals [aria-pressed="true"], .tm-overlay-panel .tm-trend-interval[aria-pressed="true"] {
+  background: var(--accent-dim);
+  border-color: var(--accent-border);
+  color: var(--accent-text);
+}
+
+@container chart-controls (max-width: 1100px) {
+  .tm-chart-toolbar-group:where(:has(.tm-overlay-trigger[data-many="true"])) {
+    --tm-control-pad: 3px;
+    --tm-control-spacing: normal;
+    gap: 3px;
+  }
+  .tm-overlay-active { word-spacing: 1px; }
+}
+@container chart-controls (max-width: 940px) {
+  .tm-chart-toolbar-group { --tm-control-pad: 3px; --tm-control-spacing: .04em; gap: 3px; }
+}
+@container chart-controls (max-width: 830px) {
+  .tm-chart-toolbar-group { --tm-control-spacing: normal; gap: 2px; }
+}
+@container chart-controls (max-width: 750px) {
+  .tm-overlay-trigger span:first-child { display: none; }
+  .tm-overlay-short { display: inline; }
+}
+@container chart-controls (max-width: 650px) {
+  .tm-chart-toolbar-group { --tm-control-pad: 2px; }
+  .tm-overlay-active { padding-inline-start: 3px; word-spacing: normal; }
+  .tm-overlay-trigger svg, .tm-chart-separator { display: none; }
+}
+@container chart-toolbar (max-width: 640px) {
+  .tm-chart-instrument { --tm-pair-pad: 3px; }
+  .tm-chart-instrument svg { display: none; }
+  .tm-chart-primary-actions { --tm-action-gap: 2px; }
+  .tm-chart-controls { gap: 2px; }
+}
+@container chart-controls (max-width: 510px) {
+  .tm-overlay-trigger { gap: 2px; }
+  .tm-overlay-active { padding-inline-start: 2px; }
+}
+@container chart-controls (max-width: 455px) {
+  .tm-overlay-trigger { font-size: 8px; }
+  .tm-overlay-trigger[data-overlay="Lines"] .tm-overlay-short { display: none; }
+  .tm-overlay-trigger[data-overlay="Lines"]::before { content: "TL"; }
+}
+@container chart-tools (max-width: 450px) {
+  .tm-chart-toggle { --tm-control-pad: 3px; --tm-control-spacing: normal; }
+}
+@container chart-tools (max-width: 377px) {
+  .tm-chart-toggle[data-short] span { display: none; }
+  .tm-chart-toggle[data-short]::after { content: attr(data-short); }
+}
+@container chart-tools (max-width: 265px) {
+  .tm-chart-toggle { display: grid; place-items: center; padding: 0; width: 24px; height: 24px; flex: none; }
+  .tm-chart-toggle span, .tm-chart-toggle[data-short]::after { display: none; }
+  .tm-chart-toggle svg { display: block; }
+}
+@container chart-tools (max-width: 185px) {
+  .tm-chart-toggle { width: 18px; }
+}
+
+/* Quad View keeps the compact value-only trigger in each tile. */
+.tm-quad-grid .tm-overlay-trigger[data-overlay="TF"] span:not(.tm-overlay-active) { display: none; }
+.tm-quad-grid .tm-overlay-trigger[data-overlay="TF"] .tm-overlay-active {
+  padding-inline-start: 0;
+  border: none;
+  color: inherit;
+}
+.tm-overlay-panel {
+  position: fixed;
+  z-index: 1000;
+  width: min(266px, 100vw - 16px);
+  max-height: calc(100dvh - 16px);
+  overflow-y: auto;
+  background: var(--bg-panel);
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  padding: 12px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .45);
+  color: var(--text-primary);
+  font-size: 12px;
+}
+.tm-overlay-heading { color: var(--text-label); padding-bottom: 8px; }
+.tm-overlay-panel[data-overlay="TF"] { width: min(316px, 100vw - 16px); }
+.tm-chart-intervals, .tm-zone-intervals { display: flex; gap: 5px; }
+.tm-chart-intervals { flex-wrap: wrap; }
+.tm-zone-intervals { padding-bottom: 12px; }
+.tm-chart-intervals button, .tm-zone-intervals button, .tm-overlay-panel .tm-trend-interval {
+  font-weight: 700;
+  font-size: 11px;
+  padding: 4px;
+  border-radius: 6px;
+}
+.tm-chart-intervals button, .tm-zone-intervals button { flex: 1; }
+.tm-overlay-panel .tm-tapped-zone, .tm-zone-fade {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+}
+.tm-overlay-panel .tm-tapped-zone {
+  border: none;
+  border-top: 1px solid var(--border-medium);
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+  padding-block: 11px;
+}
+.tm-zone-switch { width: 26px; padding: 3px; background: var(--text-muted); border-radius: 10px; }
+.tm-zone-switch::before { content: ""; display: block; width: 10px; height: 10px; border-radius: 50%; background: white; }
+[aria-pressed="true"] .tm-zone-switch { background: var(--accent-text); }
+[aria-pressed="true"] .tm-zone-switch::before { margin-left: auto; background: var(--bg-panel); }
+.tm-trend-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr 44px;
+  align-items: center;
+  text-align: center;
+  gap: 12px;
+}
+.tm-trend-row:not(.tm-overlay-heading) { padding-block: 5px; border-top: 1px solid var(--border-subtle); }
+.tm-overlay-stepper { display: flex; align-items: center; justify-content: center; }
+.tm-overlay-stepper button { width: 24px; height: 24px; border-radius: 6px; font-size: 14px; }
+.tm-overlay-stepper button:disabled { opacity: .4; cursor: default; }
+.tm-overlay-stepper output { width: 26px; text-align: center; font-weight: 700; font-variant-numeric: tabular-nums; }
+.tm-overlay-panel .tm-trend-color { justify-self: center; width: 18px; height: 18px; border-radius: 50%; }
+.tm-trend-color:is([aria-pressed="true"], [aria-expanded="true"]) { outline: 1px solid var(--text-primary); outline-offset: 2px; }
+.tm-trend-presets { display: flex; justify-content: space-between; padding: 6px 5px 10px; }
+
 
 html[data-device="MACBOOK"] {
   --tm-sidebar-width: clamp(160px, 11vw, 200px);
@@ -15,10 +219,10 @@ html[data-device="MACBOOK"] {
   --tm-chart-width: auto;
   --tm-chart-shrink: 1;
   --tm-chart-bottom-gap: 0px;
-  --tm-chart-height: clamp(260px, 46dvh, 550px);
+  /* Leave room for the price plot and RSI together above Favorites. */
+  --tm-chart-height: clamp(220px, 60dvh, 740px);
   --tm-chart-row-align: stretch;
   --tm-quad-tracks: minmax(0, 1fr) minmax(0, 1fr);
-  --tm-toolbar-shrink: 1;
   --tm-analytics-scroll-padding: 0px;
   --tm-analytics-scroll-offset: 0px;
   --tm-side-flex: 0 0 clamp(292px, 29%, 430px);
@@ -75,19 +279,15 @@ html[data-device="MACBOOK"] .tm-analytics-content { min-width: 0; min-height: 0;
 html[data-device="MACBOOK"] .tm-analytics-content { overflow-x: hidden; }
 html[data-device="MACBOOK"] .tm-chart-row { min-width: 0; }
 html[data-device="MACBOOK"] .tm-chart-column { flex-grow: 1; min-width: 0; }
-html[data-device="MACBOOK"] .tm-chart-toolbar {
-  flex-wrap: wrap;
-  overflow: visible;
-  gap: 4px;
-  align-content: flex-start;
-  min-width: 0;
-}
-html[data-device="MACBOOK"] .tm-chart-toolbar-group { flex-wrap: wrap; min-width: 0; max-width: 100%; }
-html[data-device="MACBOOK"] .tm-chart-primary-actions { align-self: center; }
-
 html[data-device="MACBOOK"] .tm-chart-side { display: flex; flex-direction: column; min-height: 0; }
 html[data-device="MACBOOK"] .tm-chart-side > :first-child { flex-shrink: 0; }
+/* When the lower panels open, the chart sets the row height. Long event
+   lists and the drawing tools must scroll within that height. */
+html[data-device="MACBOOK"] .tm-chart-side-content,
+html[data-device="MACBOOK"] .tm-chart-drawing-rail { contain: size; }
 html[data-device="MACBOOK"] .tm-chart-side-content { flex: 1; min-height: 0; min-width: 0; }
+html[data-device="MACBOOK"] .tm-chart-drawing-rail { overflow-y: auto; }
+html[data-device="MACBOOK"] .tm-chart-drawing-rail > * { flex-shrink: 0; }
 html[data-device="MACBOOK"] .tm-chart-ohlc { flex-wrap: wrap; }
 html[data-device="MACBOOK"] .tm-news-tabs { flex-wrap: wrap; }
 html[data-device="MACBOOK"] .tm-quad-grid > div { min-height: 0; min-width: 0; }
@@ -123,11 +323,7 @@ html[data-device="MACBOOK"] .tm-trade-log .tm-trade-stats { overflow-wrap: anywh
   html[data-device="MACBOOK"] {
     --tm-page-padding: 7px 10px 8px;
     --tm-panel-gap: 6px;
-    --tm-chart-height: clamp(220px, 44dvh, 400px);
   }
-  html[data-device="MACBOOK"] .tm-chart-toolbar { gap: 2px; }
-  html[data-device="MACBOOK"] .tm-chart-drawing-rail { overflow-y: auto; }
-  html[data-device="MACBOOK"] .tm-chart-drawing-rail > * { flex-shrink: 0; }
   html[data-device="MACBOOK"] .tm-trade-scroll { padding-block: 5px; }
   html[data-device="MACBOOK"] .tm-trade-footer { padding-block: 5px; }
 }

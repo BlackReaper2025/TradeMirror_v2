@@ -23,15 +23,13 @@ fn get(api_key: &str, path: &str) -> Result<serde_json::Value, String> {
         .get(&url)
         .header("Authorization", format!("Bearer {}", api_key))
         .send()
-        .map_err(|e| format!("OANDA account request failed: {}", e))?;
+        .map_err(|e| format!("OANDA account request failed: {}", e.without_url()))?;
     if !resp.status().is_success() {
         let status = resp.status();
-        let text = resp.text().unwrap_or_default();
-        eprintln!("[oanda_account] request to {} failed ({}): {}", path, status, text);
-        return Err(format!("OANDA account request to {} failed ({}): {}", path, status, text));
+        return Err(format!("OANDA account request failed ({})", status));
     }
     resp.json::<serde_json::Value>()
-        .map_err(|e| format!("OANDA account response for {} could not be parsed: {}", path, e))
+        .map_err(|_| "OANDA account response could not be parsed".to_string())
 }
 
 pub fn get_accounts(api_key: &str) -> Result<serde_json::Value, String> {

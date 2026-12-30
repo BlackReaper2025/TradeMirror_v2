@@ -5,8 +5,7 @@ import { TradeTable } from "../components/tradelog/TradeTable";
 import { useDatabase } from "../db/DatabaseProvider";
 import {
   getAllTradesWithJournal,
-  getSettings,
-  getAccount,
+  getSelectedAccount,
   deleteTradeById,
   type TradeWithJournal,
   type Account,
@@ -27,12 +26,8 @@ export function TradeLog() {
   const load = useCallback(async () => {
     if (!ready) return;
     try {
-      const settings   = await getSettings();
-      const accountId  = settings?.selectedAccountId ?? "acc-1";
-      const [acc, rows] = await Promise.all([
-        getAccount(accountId),
-        getAllTradesWithJournal(accountId),
-      ]);
+      const acc = await getSelectedAccount();
+      const rows = acc ? await getAllTradesWithJournal(acc.id) : [];
       setAccount(acc);
       setTrades(rows);
     } catch (err) {
@@ -142,6 +137,10 @@ export function TradeLog() {
         {loading ? (
           <div className="flex-1 flex items-center justify-center">
             <span className="text-[12px]" style={{ color: "var(--text-muted)" }}>Loading trades…</span>
+          </div>
+        ) : !account ? (
+          <div className="flex-1 flex items-center justify-center text-sm">
+            Add an account in Settings to start logging trades.
           </div>
         ) : (
           <TradeTable

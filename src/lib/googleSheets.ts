@@ -120,15 +120,19 @@ export async function fetchSheetRows(count = 20): Promise<SheetRow[]> {
       );
     });
 
+  // Keep the key out of URLs and any diagnostics that include them.
+  const headers = { "X-Goog-Api-Key": apiKey };
+
   // Fetch sheet metadata to discover the grid size so we can request the most recent rows.
   const metaRes  = await fetch(
-    `https://sheets.googleapis.com/v4/spreadsheets/${SHEET_ID}?key=${apiKey}&fields=sheets.properties`
+    `https://sheets.googleapis.com/v4/spreadsheets/${SHEET_ID}?fields=sheets.properties`,
+    { headers, redirect: "error" }
   );
   const meta = await metaRes.json() as {
     sheets?: { properties?: { title?: string; gridProperties?: { rowCount?: number } } }[];
     error?: unknown;
   };
-  if (!meta.sheets) throw new Error(`Metadata error: ${JSON.stringify(meta)}`);
+  if (!metaRes.ok || !meta.sheets) throw new Error(`Sheets metadata unavailable (HTTP ${metaRes.status})`);
   const sheetName = 'EURUSD_Daily';
   const rowCount  = meta.sheets.find(s => s.properties?.title === sheetName)
     ?.properties?.gridProperties?.rowCount ?? 5000;
@@ -136,11 +140,11 @@ export async function fetchSheetRows(count = 20): Promise<SheetRow[]> {
   // Fetch all rows up to the grid boundary so slice(-count) returns the most recent rows,
   // which are the only ones that have fully-warmed EMA(50) and EMA(200) values.
   const range  = `${sheetName}!A1:CZ${rowCount}`;
-  const url    = `https://sheets.googleapis.com/v4/spreadsheets/${SHEET_ID}/values/${encodeURIComponent(range)}?key=${apiKey}`;
+  const url    = `https://sheets.googleapis.com/v4/spreadsheets/${SHEET_ID}/values/${encodeURIComponent(range)}`;
 
-  const res  = await fetch(url);
+  const res  = await fetch(url, { headers, redirect: "error" });
   const data = await res.json() as { values?: string[][]; error?: unknown };
-  if (!data.values) throw new Error(`Sheets error (sheet: "${sheetName}"): ${JSON.stringify(data)}`);
+  if (!res.ok || !data.values?.length) throw new Error(`Sheet data unavailable (HTTP ${res.status})`);
 
   const [headerRow, ...dataRows] = data.values;
 

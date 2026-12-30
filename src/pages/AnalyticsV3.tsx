@@ -1,45 +1,48 @@
-﻿// ─── Analytics — 3-row layout + pair selector ─────────────────────────────────
-//
-//  PairSelector  — top strip, EUR/USD active, others placeholder
-//  Row 1         — Verdict:  direction · confidence bar · signal tags · history %
-//  Row 2         — Evidence: 5 equal group cards (Trend, MACD, Momentum, Volatility, Directional)
-//  Row 3         — Detail:   Entry/Exit plan | Signal history dots | Live indicator bars
-//
-import { useEffect, useLayoutEffect, useRef, useState, useCallback, useMemo, memo, useSyncExternalStore } from "react";
+﻿// Analytics V3 — instrument selector, charts and indicator groups.
+import { useEffect, useId, useLayoutEffect, useRef, useState, useCallback, useMemo, memo, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import {
   ComposedChart, Bar, Line, Area, XAxis, YAxis, ReferenceLine, ReferenceArea,
   ResponsiveContainer, Cell, Tooltip,
 } from "recharts";
-import { Maximize2, Minimize2, X, GripVertical, Settings, Camera, Info, LayoutGrid, ChevronDown, Lock, Unlock,
+import { Maximize2, Minimize2, X, GripVertical, Settings, Bell, Camera, Info, LayoutGrid, ChevronDown, Lock, Unlock,
+  ArrowDownUp, ArrowUpFromLine, Clock3, SeparatorHorizontal, Newspaper, ChartNoAxesCombined, ChartCandlestick, ChartLine,
   MousePointer2, Minus, ArrowUpRight, ArrowRight, Square, Type, Trash2, Eraser, Magnet, Layers, Eye, EyeOff } from "lucide-react";
 import { toPng } from "html-to-image";
-import { getSettings, getAllTradesWithJournal, addTradeImage, localDateStr, type TradeWithJournal } from "../db/queries";
+import { getSelectedAccount, getAllTradesWithJournal, addTradeImage, localDateStr, type TradeWithJournal } from "../db/queries";
+import { IndicatorFavorites, IndicatorSection, IndicatorStar, StrategyStrip } from "../components/analytics/IndicatorFavorites";
 import { PairSelector, ALL_ASSETS } from "../components/analytics/PairSelector";
 import { TradeTabPanel } from "../components/analytics/TradeTabPanel";
 import { plannedTradeStore } from "../lib/plannedTradeStore";
-import { isMacbookProfile, viewportPopoverStyle } from "../lib/deviceProfile";
+import { isMacbookProfile, usesMacSystemAlerts, viewportPopoverStyle } from "../lib/deviceProfile";
 import { InstrumentTicker }      from "../components/analytics/InstrumentTicker";
 import { AnalyticsClock }        from "../components/analytics/AnalyticsClock";
 import { useAnalytics, setLiveAnalytics, signalHistory, historicalAccuracy,
   analysisResult as defaultAnalysisResult, signalTags, evidenceCards,
   emaStackData, macdChartData, momentumChartData, volatilityChartData, directionalChartData,
 } from "../data/analyticsDataV3";
-import type { AnalysisResult } from "../data/analyticsDataV3";
+import {
+  trendStacks, indicatorStacks, averageStack, averagePrice5, changePercent, atrReading, priceComparison,
+  type RawCandleV3, type StackDefinition, type StackTfState, type StackRules,
+} from "../lib/indicatorStacks";
 import type { SheetRow }         from "../lib/googleSheets";
 import { fetchSynthesis, synthesisToAnalysisResult } from "../lib/brain/synthesis";
-import type { Synthesis }        from "../lib/brain/synthesis";
-import { getAnalyticsPanelOrder, setAnalyticsPanelOrder, getReversalSettings, setReversalSettings, getTreasuryAuctionsBackfilled, setTreasuryAuctionsBackfilled, getQuadPairs, setQuadPairs, getChartDrawings, setChartDrawings, getLastChartSelection, setLastChartSelection, getChartViewSettings, setChartViewSettings, type StoredDrawing, type StoredDrawPoint } from "../lib/preferences";
+import { getFavoriteIndicators, setFavoriteIndicators, getAnalyticsPanelOrder, setAnalyticsPanelOrder, getReversalSettings, setReversalSettings, getTreasuryAuctionsBackfilled, setTreasuryAuctionsBackfilled, getQuadPairs, setQuadPairs, getChartDrawings, setChartDrawings, getLastChartSelection, setLastChartSelection, getChartViewSettings, setChartViewSettings, type StoredDrawing, type StoredDrawPoint } from "../lib/preferences";
 import { pairSelectionEvents } from "../lib/pairSelection";
+import { useWorkspaceChoice, useWorkspaceFlag, useWorkspaceRecord, useWorkspaceScroll, useWorkspaceState } from "../lib/workspace";
 import { sidebarEvents } from "../lib/sidebarEvents";
-import { playAlertSound } from "../lib/alertSound";
-import type { AlertSound } from "../lib/alertSound";
+import { playToastSound } from "../lib/alertSound";
 import { AlertsPanel, type Alert } from "../components/panels/AlertsPanel";
 import { computeSupplyDemandZones, findPivots, type SupplyDemandZone } from "../lib/supplyDemand";
 import { computeAutoTrendlines, type TrendlineSegment } from "../lib/trendlines";
 import { decimalsForPair, formatPrice } from "../lib/priceFormat";
+import { REVERSAL_PATTERN_GROUPS } from "../lib/reversalGroups";
 import { utcMsToZonedWallTimeStr } from "../lib/timezone";
-import { invoke }                from "@tauri-apps/api/core";
+import { addRsiPane, RSI_COLOR, RSI_STYLE } from "../lib/rsiPane";
+import { chartViewport, watchChartViewport } from "../lib/chartWorkspace";
+import { fitChartSeries, mainSeriesOptions, watchChartData, watchChartPaint } from "../lib/chartSeries";
+import { startCalendarSync, type EconomicEvent, type CalendarStatus } from "../lib/economicCalendar";
+import { invoke, isTauri }       from "@tauri-apps/api/core";
 import { homeDir, join }         from "@tauri-apps/api/path";
 import {
   createChart, CandlestickSeries, AreaSeries, LineSeries, HistogramSeries,
@@ -48,7 +51,28 @@ import {
 import type { IChartApi, UTCTimestamp } from "lightweight-charts";
 // Shared with the standalone Python alert engine (TradeMirror_Alert_Test/price_alert.py),
 // which reads/writes the same two files under ~/.trademirror/.
+const alertLogPath = homeDir().then(h => join(h, ".trademirror", "alert_log.json"));
 const alertsJsonPath = homeDir().then(h => join(h, ".trademirror", "alerts.json"));
+// WebKit can reject the SVG-to-canvas step in html-to-image. Capture the
+// visible chart and toolbar directly from this app's view, without the picker.
+const useWebKitSnapshot = isTauri() && /mac/i.test(navigator.platform);
+async function chartPng(target: HTMLElement): Promise<string> {
+  if (useWebKitSnapshot) {
+    // Let React hide an earlier preview. WebKit may suspend animation frames
+    // when a fullscreen window is on another macOS Space.
+    await new Promise<void>(resolve => window.setTimeout(resolve, 0));
+    const { left, top, right, bottom } = target.getBoundingClientRect();
+    const edges = [Math.max(0, left / innerWidth), Math.max(0, top / innerHeight),
+      Math.min(1, right / innerWidth), Math.min(1, bottom / innerHeight)];
+    try {
+      return await invoke<string>("capture_chart_snapshot", { edges });
+    } catch {
+      // Browser fixtures and older native bridges only support DOM capture.
+    }
+  }
+  return toPng(target, { pixelRatio: 2, backgroundColor: "#0f1117" });
+}
+
 const economicCalendarCachePath = homeDir().then(h => join(h, ".trademirror", "economic_calendar_cache.json"));
 // Mirrors the Reversal indicator's pattern-group + tapped-zone settings out to
 // the Python S/D reversal alert engine, which otherwise has no way to see
@@ -56,30 +80,9 @@ const economicCalendarCachePath = homeDir().then(h => join(h, ".trademirror", "e
 // what the user actually has configured (see reversalSettingsJsonPath effect).
 const reversalSettingsJsonPath = homeDir().then(h => join(h, ".trademirror", "reversal_settings.json"));
 
-// ─── V3 backend candle type (Rust snake_case serialization) ──────────────────
-interface RawCandleV3 {
-  date: string; timestamp: string; symbol: string;
-  open: number; high: number; low: number; close: number;
-  volume: number; volume_sma20: number;
-  sma20: number; sma50: number; sma200: number;
-  ema9: number; ema20: number; ema50: number; ema100: number; ema200: number;
-  macd: number; macd_signal: number; macd_histogram: number;
-  adx: number; di_plus: number; di_minus: number;
-  rsi9: number; rsi14: number; rsi_trend: string;
-  stoch_rsi_k: number; stoch_rsi_d: number;
-  cci: number; pivot_point: number;
-  r1: number; r2: number; r3: number;
-  s1: number; s2: number; s3: number;
-  kijun: number; tenkan: number; senkou_a: number; senkou_b: number;
-  atr14: number;
-  bb_upper: number; bb_middle: number; bb_lower: number;
-  keltner_upper: number; keltner_middle: number; keltner_lower: number;
-  hist_vol: number;
-  price_above_cloud: boolean; price_above_kijun: boolean;
-  inside_bar: boolean; rsi_divergence: boolean;
-}
-
 interface RawCandleTf {
+  rsi14: number | null;
+  rsi14_sma5: number | null;
   date: string; timestamp: string;
   open: number; high: number; low: number; close: number; volume: number;
 }
@@ -131,6 +134,19 @@ function mapToSnapshot(c: RawCandleV3) {
 
 // ─── Alert toast ──────────────────────────────────────────────────────────────
 
+interface LevelHit {
+  alert_id: string;
+  level_sequence: number;
+  title: string;
+  body: string;
+  alert_price: number;
+  notifications: Alert["notifications"];
+}
+
+function mergeLevel(row: Alert, draft?: Alert): Alert {
+  return draft ? { ...row, name: draft.name, sound: draft.sound, notifications: draft.notifications } : row;
+}
+
 interface AlertToast {
   toastId: string;
   name: string;
@@ -153,16 +169,6 @@ interface NewsArticle {
   link: string;
   pub_date: string;
   source: string;
-}
-
-interface EconomicEvent {
-  title: string;
-  country: string;
-  date: string;
-  impact: string;
-  forecast: string;
-  previous: string;
-  actual?: string;
 }
 
 // A 10Y note or 30Y bond auction result, sourced from TreasuryDirect's own
@@ -226,18 +232,12 @@ const VERDICT_COLORS: Record<"long" | "short" | "neutral", VerdictPalette> = {
   },
 };
 
-// ── Layout
-// 4-col grid, 5 rows. Row heights sized to data density:
-//   Row 1 (130px): AI Synthesis (2col) · Trend Score · AI Positioning
-//   Row 2 (104px): Price (2col) · Session Context · Volume
-//   Row 3 (104px): Avg Price & ROC · Volatility (2col) · MACD
-//   Row 4 (120px): Moving Averages (2col) · Pivot Points · Keltner
-//   Row 5 (120px): RSI-9 · RSI-14 · Momentum · ADX+Ichimoku (right col, 2 stacked)
-//
-// Note: ADX and Ichimoku each get half of col 4 in row 5 via a nested flex column.
-
-const PANELS: { id: string; area: string; span?: number; label: string; sub: string }[] = [
-  { id: "ai-synthesis",    area: "ais",   span: 3, label: "AI Synthesis",      sub: "Signal convergence verdict" },
+// Indicator cards and their default order below the chart.
+const EXTRA_STACKS = additionalStackDefinitions();
+const EXTRA_STACK_IDS = EXTRA_STACKS.map(stack => stack.id);
+const STRATEGIES = [structureStack(), ...trendStacks, ...EXTRA_STACKS];
+const STACK_BY_ID = new Map(STRATEGIES.map(stack => [stack.id, stack]));
+const PANELS: { id: string; area: string; label: string; sub: string }[] = [
   { id: "price",           area: "price", label: "Price",                      sub: "Group 1 — OHLC · Body · Wicks" },
   { id: "session",         area: "sess",  label: "Session Context",            sub: "Group 2 — Gap · Inside Bar · % Change" },
   { id: "volume",          area: "vol",   label: "Volume",                     sub: "Group 3 — Volume · OBV · Vol SMA" },
@@ -257,31 +257,19 @@ const PANELS: { id: string; area: string; span?: number; label: string; sub: str
   { id: "adx",             area: "adx",   label: "ADX",                        sub: "Group 13 — +DI · −DI · DX · ADX" },
   { id: "ichimoku",        area: "ichi",  label: "Ichimoku",                   sub: "Group 14 — Tenkan · Kijun · Senkou · Chikou" },
   { id: "failure-swing",   area: "fsw",   label: "FAILURE\nSWING",             sub: "" },
-  { id: "ai-chat",         area: "aic",   label: "ALERTS",                      sub: "Active alerts · Triggered history" },
   { id: "candle-context",  area: "cctx",  label: "CANDLE\nCONTEXT",            sub: "Last 5 candles · Pattern recognition" },
   { id: "market-structure", area: "mstr", label: "MARKET\nSTRUCTURE",           sub: "" },
   { id: "regime",          area: "rgme",  label: "REGIME\nDETECTION",           sub: "Trending · Ranging · Compression" },
-  { id: "macd-stack",      area: "mstk",  label: "MACD STACK",                  sub: "Multi-timeframe MACD vs signal direction" },
-  { id: "ema-stack",       area: "estk",  label: "EMA 9/20 STACK",              sub: "EMA9 vs EMA20 direction · price trend vs consolidation" },
-  { id: "ema-stack-200",   area: "estk2", label: "EMA 50/200 STACK",            sub: "EMA50 vs EMA200 direction · price trend vs consolidation" },
-  { id: "adx-stack",       area: "astk",  label: "ADX STACK",                   sub: "+DI vs −DI direction · ADX trend strength" },
-  { id: "rsi-stack",       area: "rstk",  label: "RSI STACK",                   sub: "RSI-14 momentum direction · trending vs consolidating" },
-  { id: "squeeze-stack",   area: "sqstk", label: "SQUEEZE STACK",               sub: "Squeeze break direction · in-squeeze vs released" },
-  { id: "cci-stack",       area: "cstk",  label: "CCI STACK",                   sub: "CCI direction · trending vs ranging" },
-  { id: "ms-stack",        area: "msstk", label: "STRUCTURE STACK",             sub: "Swing-structure bias (HH/HL vs LH/LL) · trending vs range" },
+  ...STRATEGIES.map(({ id, label, sub, headerLabel }) => ({
+    id, area: id, label: label + " STACK", sub: sub ?? headerLabel,
+  })),
 ];
 
 
-// First PINNED_SLOT_COUNT slots are fixed; the rest are in the scrollable section.
-const PINNED_SLOT_COUNT = 2;
-
 // Grid slot areas in row-major order.
-// Slots 0-1 are pinned (top row). Slots 2+ are scrollable (bottom rows).
 const SLOT_AREAS = [
-  // ── Pinned ────────────────────────────────────────────────────────────────
-  "ais", "aic",
   // ── Strategies ────────────────────────────────────────────────────────────
-  "msstk", "estk2", "estk", "astk", "mstk", "rstk", "sqstk", "cstk",
+  ...STACK_BY_ID.keys(),
   // ── Price Structure ───────────────────────────────────────────────────────
   "price", "avgp", "pvt",
   // ── Regime & Structure ────────────────────────────────────────────────────
@@ -297,7 +285,7 @@ const SLOT_AREAS = [
 ] as const;
 
 const CATEGORIES: { label: string; count: number; visibleCols?: number }[] = [
-  { label: "Strategies",             count: 8, visibleCols: 4 },
+  { label: "Strategies",             count: STRATEGIES.length, visibleCols: 8 },
   { label: "Price Structure",        count: 3, visibleCols: 2 },
   { label: "Regime & Structure",     count: 2 },
   { label: "Context & Patterns",     count: 4 },
@@ -306,9 +294,16 @@ const CATEGORIES: { label: string; count: number; visibleCols?: number }[] = [
   { label: "Volatility & Bands",     count: 4 },
 ];
 
-const INITIAL_PANEL_ORDER: string[] = SLOT_AREAS.map(area =>
+const INDICATOR_IDS: string[] = SLOT_AREAS.map(area =>
   PANELS.find(p => p.area === area)?.id ?? "__empty__"
 );
+
+// The picker follows the default categories even after a user swaps grid slots.
+const INDICATOR_GROUPS = CATEGORIES.map(({ label, count }, index) => {
+  const start = CATEGORIES.slice(0, index).reduce((sum, category) => sum + category.count, 0);
+  const indicators = INDICATOR_IDS.slice(start, start + count).map(id => PANELS.find(p => p.id === id)!);
+  return { label, indicators };
+});
 
 interface PanelMeta { id: string; label: string; sub: string }
 
@@ -351,7 +346,7 @@ function HoverTooltip({ tip, children }: { tip: string; children: React.ReactNod
   );
 }
 
-const NO_SUB_IDS = new Set(["ai-synthesis", "price", "macd", "rsi9", "rsi14", "moving-averages", "keltner", "adx", "ichimoku", "session", "volume", "pivots", "cci", "wr", "volatility", "avg-price", "roc", "atr", "squeeze", "candle-context", "ai-chat", "regime", "macd-stack", "ema-stack", "ema-stack-200", "adx-stack", "rsi-stack", "squeeze-stack", "cci-stack", "ms-stack"]);
+const NO_SUB_IDS = new Set(["price", "macd", "rsi9", "rsi14", "moving-averages", "keltner", "adx", "ichimoku", "session", "volume", "pivots", "cci", "wr", "volatility", "avg-price", "roc", "atr", "squeeze", "candle-context", "regime", "macd-stack", "ema-stack", "ema-stack-200", "adx-stack", "rsi-stack", "squeeze-stack", "cci-stack", "ms-stack"]);
 
 function PanelModal({ panel, onClose, badge, subtitle, subtitle2, headerActions, children }: { panel: PanelMeta; onClose: () => void; badge?: React.ReactNode; subtitle?: string; subtitle2?: string; headerActions?: React.ReactNode; children?: React.ReactNode }) {
   useEffect(() => {
@@ -411,6 +406,7 @@ function PanelModal({ panel, onClose, badge, subtitle, subtitle2, headerActions,
             {headerActions}
             <button
               onClick={onClose}
+              aria-label="Close expanded panel"
               className="flex items-center justify-center w-7 h-7 rounded-full"
               style={{ background: "rgba(255,255,255,0.05)", color: "var(--text-muted)", border: "1px solid var(--border-subtle)" }}
               onMouseEnter={e => { (e.currentTarget as HTMLButtonElement).style.background = "rgba(255,255,255,0.10)"; }}
@@ -550,7 +546,7 @@ function buildPriceAnalysis(rows: SheetRow[]): { headline: string; bullets: stri
 
 // ─── Indicator helpers ─────────────────────────────────────────────────────────
 
-type IndKey = "bb" | "ichi" | "ema9" | "ema20" | "ema50" | "ema200" | "sma200" | "sma400" | "vwap" | "volume" | "reversal" | "session8am" | "pivots";
+type IndKey = "rsi14" | "bb" | "ichi" | "ema9" | "ema20" | "ema50" | "ema200" | "sma200" | "sma400" | "vwap" | "volume" | "reversal" | "session8am" | "pivots";
 
 // Forex trading day rolls over at 5pm New York time (interbank market close),
 // not UTC midnight — matches STORAGE_ZONE in lib/serverTime.ts. VWAP resets
@@ -598,6 +594,7 @@ const quadSyncEvents = {
 };
 
 const IND_DEFS: { key: IndKey; label: string; color: string }[] = [
+  { key: "rsi14", label: "RSI 14",  color: RSI_COLOR },
   { key: "bb",    label: "BB(20,2)", color: "#64b5f6" },
   { key: "ichi",  label: "Ichimoku", color: "#60a5fa" },
   { key: "ema9",  label: "EMA 9",   color: "#ff9f0a" },
@@ -641,11 +638,25 @@ function computeSMA(closes: number[], period: number): (number | null)[] {
 
 // Standard session VWAP: cumulative (typical price × volume) / cumulative
 // volume, resetting at each forex session boundary (see forexSessionKey).
-function computeVWAP(candles: RawCandleTf[]): (number | null)[] {
+function computeVWAP(candles: Pick<RawCandleTf, "timestamp" | "high" | "low" | "close" | "volume">[], currentSessionOnly = false): (number | null)[] {
   const result: (number | null)[] = [];
   let sumPV = 0, sumV = 0, prevKey: string | null = null;
-  for (const c of candles) {
-    const key = forexSessionKey(c.timestamp);
+  let start = 0;
+  // Stacks only need the last session. Locate its first bar without doing
+  // a time zone conversion on every bar in five full histories.
+  let session: string | undefined;
+  if (currentSessionOnly && candles.length) {
+    let end = candles.length - 1;
+    session = forexSessionKey(candles[end].timestamp);
+    while (start < end) {
+      const mid = Math.floor((start + end) / 2);
+      if (forexSessionKey(candles[mid].timestamp) === session) end = mid;
+      else start = mid + 1;
+    }
+  }
+  for (let i = start; i < candles.length; i++) {
+    const c = candles[i];
+    const key = session ?? forexSessionKey(c.timestamp);
     if (key !== prevKey) { sumPV = 0; sumV = 0; prevKey = key; }
     const typicalPrice = (c.high + c.low + c.close) / 3;
     sumPV += typicalPrice * c.volume;
@@ -3549,123 +3560,99 @@ class WatermarkPrimitive {
   paneViews() { return this._views; }
 }
 
-// ─── Quad Chart — condensed dropdown controls ─────────────────────────────────
-// Single-select (e.g. chart timeframe) and multi-select (e.g. Supply/Demand
-// or Trend Lines per-timeframe toggles) collapsed into one button + portaled
-// popover, so the equivalent full button row fits in a quarter-width tile.
+// ─── Chart toolbar dropdowns ───────────────────────────────────────────────
 
-function TfDropdown<T extends string>({ value, options, onChange }: {
-  value: T; options: readonly T[]; onChange: (v: T) => void;
+function OverlayMenu({ label, shortLabel, selected, disabled, children }: {
+  label: string; shortLabel: string; selected: string[]; disabled: boolean;
+  children: React.ReactNode | ((dismiss: () => void) => React.ReactNode);
 }) {
   const [open, setOpen] = useState(false);
-  const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
-  const btnRef = useRef<HTMLButtonElement>(null);
-  const popRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
+  const trigger = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  const id = useId();
+  const dismiss = useCallback(() => {
+    setOpen(false);
+    trigger.current?.focus({ preventScroll: true });
+  }, []);
+
+  useLayoutEffect(() => {
     if (!open) return;
-    const close = (e: MouseEvent) => {
-      const target = e.target as Node;
-      if (!btnRef.current?.contains(target) && !popRef.current?.contains(target)) setOpen(false);
+    const button = trigger.current!;
+    const popup = panel.current!;
+    // Portaling keeps the controls above the chart and out of its scroll area.
+    // A lower Quad View tile can have more room above its button than below.
+    const position = () => {
+      const rect = button.getBoundingClientRect();
+      const left = Math.min(rect.left, window.innerWidth - popup.offsetWidth - 8);
+      const below = rect.bottom + 6;
+      const top = below + popup.offsetHeight <= window.innerHeight - 8
+        ? below : rect.top - popup.offsetHeight - 6;
+      popup.style.left = Math.max(8, left) + "px";
+      popup.style.top = Math.max(8, top) + "px";
     };
-    document.addEventListener("mousedown", close);
-    return () => document.removeEventListener("mousedown", close);
-  }, [open]);
+    const outside = (event: Event) => {
+      const target = event.target as Node;
+      if (!button.contains(target) && !popup.contains(target)) setOpen(false);
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") dismiss();
+    };
+    position();
+    const observer = new ResizeObserver(position);
+    observer.observe(popup);
+    observer.observe(button);
+    window.addEventListener("resize", position);
+    document.addEventListener("scroll", position, true);
+    document.addEventListener("click", outside, true);
+    document.addEventListener("focusin", outside);
+    document.addEventListener("keydown", escape);
+    const current = popup.querySelector<HTMLButtonElement>(".tm-chart-intervals [aria-pressed=true]");
+    (current ?? popup.querySelector("button"))?.focus({ preventScroll: true });
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", position);
+      document.removeEventListener("scroll", position, true);
+      document.removeEventListener("click", outside, true);
+      document.removeEventListener("focusin", outside);
+      document.removeEventListener("keydown", escape);
+    };
+  }, [open, dismiss]);
+
   return (
-    <div style={{ position: "relative", display: "inline-flex", flexShrink: 0 }}>
+    <>
       <button
-        ref={btnRef}
-        onClick={() => { const r = btnRef.current?.getBoundingClientRect(); if (r) setPos({ top: r.bottom + 6, left: r.left }); setOpen(v => !v); }}
-        style={{
-          fontSize: 9, fontWeight: 700, padding: "4px 6px",
-          textTransform: "uppercase", letterSpacing: "0.06em",
-          background: "var(--bg-panel-alt)", border: "1px solid var(--border-medium)",
-          color: "var(--text-secondary)", borderRadius: 8, cursor: "pointer",
-          display: "flex", alignItems: "center", gap: 3, whiteSpace: "nowrap",
-        }}
+        ref={trigger} className="tm-overlay-trigger" disabled={disabled}
+        aria-label={label} aria-haspopup="dialog" aria-expanded={open} aria-controls={open ? id : undefined}
+        aria-describedby={selected.length ? id + "-active" : undefined}
+        title={selected.length ? label + " · " + selected.join(", ") : label}
+        data-active={selected.length > 0} data-many={selected.length >= 4} data-overlay={shortLabel}
+        onClick={() => setOpen(v => !v)}
+        onContextMenu={e => { e.preventDefault(); setOpen(v => !v); }}
       >
-        {value}
+        <span>{label}</span><span className="tm-overlay-short">{shortLabel}</span>
+        {selected.length > 0 && (
+          <span id={id + "-active"} className="tm-overlay-active">{selected.join(" ")}</span>
+        )}
         <ChevronDown size={10} />
       </button>
-      {open && pos && createPortal(
-        <div ref={popRef} style={{
-          position: "fixed", ...viewportPopoverStyle(pos, 76), zIndex: 1000,
-          background: "var(--bg-panel)", border: "1px solid var(--border-medium)",
-          borderRadius: 10, padding: 5, boxShadow: "0 8px 24px rgba(0,0,0,0.45)",
-          display: "flex", flexDirection: "column", gap: 2, minWidth: 68,
-        }}>
-          {options.map(opt => (
-            <button key={opt} onClick={() => { onChange(opt); setOpen(false); }} style={{
-              fontSize: 10, fontWeight: 700, padding: "4px 8px", textAlign: "left",
-              background: opt === value ? "var(--accent-dim)" : "transparent",
-              border: "none", color: opt === value ? "var(--accent-text)" : "var(--text-secondary)",
-              borderRadius: 6, cursor: "pointer",
-            }}>{opt}</button>
-          ))}
+      {open && createPortal(
+        <div ref={panel} id={id} role="dialog" aria-label={label} data-overlay={shortLabel} className="tm-overlay-panel">
+          {typeof children === "function" ? children(dismiss) : children}
         </div>,
         document.body
       )}
-    </div>
+    </>
   );
 }
 
-function MultiTfDropdown({ label, options, active, onToggle, accentColor = "var(--accent-text)" }: {
-  label: string; options: readonly string[]; active: Record<string, boolean>; onToggle: (key: string) => void; accentColor?: string;
+function OverlayStepper({ label, value, min, max, onChange }: {
+  label: string; value: number; min: number; max: number; onChange: (value: number) => void;
 }) {
-  const [open, setOpen] = useState(false);
-  const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
-  const btnRef = useRef<HTMLButtonElement>(null);
-  const popRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const close = (e: MouseEvent) => {
-      const target = e.target as Node;
-      if (!btnRef.current?.contains(target) && !popRef.current?.contains(target)) setOpen(false);
-    };
-    document.addEventListener("mousedown", close);
-    return () => document.removeEventListener("mousedown", close);
-  }, [open]);
-  const activeCount = options.filter(o => active[o]).length;
   return (
-    <div style={{ position: "relative", display: "inline-flex", flexShrink: 0 }}>
-      <button
-        ref={btnRef}
-        onClick={() => { const r = btnRef.current?.getBoundingClientRect(); if (r) setPos({ top: r.bottom + 6, left: r.left }); setOpen(v => !v); }}
-        style={{
-          fontSize: 9, fontWeight: 700, padding: "4px 6px",
-          textTransform: "uppercase", letterSpacing: "0.06em",
-          background: activeCount > 0 ? "var(--accent-dim)" : "var(--bg-panel-alt)",
-          border:     activeCount > 0 ? "1px solid var(--accent-border)" : "1px solid var(--border-medium)",
-          color:      activeCount > 0 ? "var(--accent-text)" : "var(--text-secondary)",
-          borderRadius: 8, cursor: "pointer",
-          display: "flex", alignItems: "center", gap: 3, whiteSpace: "nowrap",
-        }}
-      >
-        {label}
-        <ChevronDown size={10} />
-      </button>
-      {open && pos && createPortal(
-        <div ref={popRef} style={{
-          position: "fixed", ...viewportPopoverStyle(pos, 150), zIndex: 1000,
-          background: "var(--bg-panel)", border: "1px solid var(--border-medium)",
-          borderRadius: 10, padding: "8px 10px", boxShadow: "0 8px 24px rgba(0,0,0,0.45)", minWidth: 130,
-        }}>
-          {options.map(opt => (
-            <button key={opt} onClick={() => onToggle(opt)} style={{
-              display: "flex", alignItems: "center", gap: 8, width: "100%",
-              background: "none", border: "none", padding: "4px 2px", cursor: "pointer", textAlign: "left",
-            }}>
-              <span style={{
-                width: 14, height: 14, borderRadius: 3, flexShrink: 0,
-                border: `2px solid ${accentColor}`, background: active[opt] ? accentColor : "transparent",
-              }} />
-              <span style={{ fontSize: 11, fontWeight: 600, color: active[opt] ? "var(--text-primary)" : "var(--text-secondary)" }}>
-                {opt}
-              </span>
-            </button>
-          ))}
-        </div>,
-        document.body
-      )}
+    <div className="tm-overlay-stepper">
+      <button aria-label={"Decrease " + label} disabled={value <= min} onClick={() => onChange(value - 1)}>−</button>
+      <output aria-label={label}>{value}</output>
+      <button aria-label={"Increase " + label} disabled={value >= max} onClick={() => onChange(value + 1)}>+</button>
     </div>
   );
 }
@@ -3697,9 +3684,9 @@ function InstrumentPicker({ pair, onChange }: { pair: string; onChange: (p: stri
       <button
         ref={btnRef}
         onClick={() => { const r = btnRef.current?.getBoundingClientRect(); if (r) setPos({ top: r.bottom + 6, left: r.left }); setQuery(""); setOpen(v => !v); }}
-        title="Change this chart's instrument"
+        className="tm-chart-instrument" title="Change this chart's instrument"
         style={{
-          fontSize: 11, fontWeight: 800, padding: "4px 7px",
+          fontSize: 11, fontWeight: 800, padding: "4px var(--tm-pair-pad, 7px)",
           background: "var(--bg-panel-alt)", border: "1px solid var(--border-medium)",
           color: "var(--text-primary)", borderRadius: 8, cursor: "pointer",
           display: "flex", alignItems: "center", gap: 4, whiteSpace: "nowrap",
@@ -3788,19 +3775,44 @@ function ToolbarIconButton({ label, active, disabled, onClick, children, rootRef
 
 // ─── Price history chart ────────────────────────────────────────────────────────
 
+const NO_CANDLES: RawCandleTf[] = [];
+const NO_SHEET_ROWS: SheetRow[] = [];
+
+// Scope raw candles to the chart selection, including overlays that share
+// getLiveCandles' cache. Never expose the previous pair while a request loads.
+function useChartCandles(pair: string, tf: string, enabled: boolean, pollMs = 0) {
+  const [result, setResult] = useState<{ pair: string; tf: string; rows: RawCandleTf[] }>();
+  useEffect(() => {
+    if (!enabled) { setResult(undefined); return; }
+    const receive = (rows: RawCandleTf[]) => {
+      // A failed refresh can keep the last good batch for this selection only.
+      setResult(prev => prev?.pair === pair && prev.tf === tf &&
+        (!rows.length || rawCandlesEqual(prev.rows, rows)) ? prev : { pair, tf, rows });
+    };
+    return watchChartData(() => getLiveCandles(pair, tf), receive, pollMs, () => receive(NO_CANDLES));
+  }, [pair, tf, enabled, pollMs]);
+  const current = enabled && result?.pair === pair && result.tf === tf;
+  return { rows: current ? result.rows : NO_CANDLES, loading: enabled && !current };
+}
+
+const CHART_TFS = ["1W", "1D", "4H", "1H", "15M", "5M", "1M"] as const;
+
+const CHART_HEIGHT = "var(--tm-chart-height, 650px)";
+
 function PriceHistoryChart({
-  rows, pair, onPairChange, chartTf: chartTfProp, setChartTf: setChartTfProp, livePrice, expandWidth, expandHeight, heightBoost,
+  rows, pair, onPairChange, chartTf: chartTfProp, setChartTf: setChartTfProp, livePrice, expandWidth, expandHeight,
   allPanelsCollapsed, onToggleAllPanels, rightOfChartCollapsed, onHeightChange, calendarEvents, storedEconomicEvents, treasuryAuctions,
-  compact = false, quadView, onToggleQuadView, showSnapshotAndExpand = true, snapshotTargetRef,
+  quadSlot, quadView, onToggleQuadView, onOpenAlerts, hasActiveAlerts, showSnapshotAndExpand = true, snapshotTargetRef,
   quadLocked = false, onToggleQuadLocked,
 }: {
   rows: SheetRow[]; pair: string; onPairChange?: (pair: string) => void;
   chartTf?: "1W" | "1D" | "4H" | "1H" | "15M" | "5M" | "1M"; setChartTf?: (tf: "1W" | "1D" | "4H" | "1H" | "15M" | "5M" | "1M") => void;
-  livePrice: number | null; expandWidth: boolean; expandHeight: boolean; heightBoost: number;
+  livePrice: number | null; expandWidth: boolean; expandHeight: boolean;
   allPanelsCollapsed: boolean; onToggleAllPanels: () => void; rightOfChartCollapsed: boolean; onHeightChange: (h: number) => void;
   calendarEvents: EconomicEvent[]; storedEconomicEvents: EconomicEvent[]; treasuryAuctions: TreasuryAuction[];
-  compact?: boolean; quadView: boolean; onToggleQuadView: () => void;
-  // Quad View shows only one Snapshot + Expand pair (on the designated tile)
+  quadSlot?: number; quadView: boolean; onToggleQuadView: () => void;
+  onOpenAlerts: (pair: string) => void; hasActiveAlerts: boolean;
+  // Quad View shows only one set of chart actions (on the designated tile)
   // rather than one per tile. When snapshotTargetRef is given, Snapshot
   // captures that element (the whole grid) instead of this tile's own chart.
   showSnapshotAndExpand?: boolean; snapshotTargetRef?: React.RefObject<HTMLDivElement | null>;
@@ -3810,25 +3822,25 @@ function PriceHistoryChart({
   // since that's the only one rendering the lock button.
   quadLocked?: boolean; onToggleQuadLocked?: () => void;
 }) {
+  const compact = quadSlot !== undefined;
+  const workspace = compact ? "quad." + quadSlot : "chart";
   // Quad View tiles (compact=true) each need their own independent
   // timeframe — the page only owns one chartTf/setChartTf pair (for the
   // single-chart view), so compact instances fall back to local state
   // instead of the prop. Every other reference to chartTf/setChartTf below
   // stays unchanged thanks to this shadowing.
-  const [compactChartTf, setCompactChartTf] = useState<"1W" | "1D" | "4H" | "1H" | "15M" | "5M" | "1M">("15M");
+  const [compactChartTf, setCompactChartTf] = useWorkspaceChoice(workspace + ".timeframe", "15M", CHART_TFS);
   const chartTf    = compact ? compactChartTf    : chartTfProp!;
   const setChartTf = compact ? setCompactChartTf : setChartTfProp!;
 
   // Which indicators/overlays are on and how the chart is styled — a
   // standing display preference (see getChartViewSettings), not tied to any
   // one instrument, so it's read once here rather than per-pair like
-  // drawings are. Quad View tiles (compact) don't participate — 4 of them
-  // sharing one stored toggle set would clobber each other constantly.
-  const [initialChartView] = useState(() => compact ? null : getChartViewSettings());
+  // drawings are. Each tile saves its own copy.
+  const [initialChartView] = useState(() => getChartViewSettings(quadSlot));
 
   const [viewMode,   setViewMode]   = useState<"candles" | "line">(initialChartView?.viewMode ?? "candles");
-  const [tfRows,     setTfRows]     = useState<RawCandleTf[]>([]);
-  const [tfLoading,  setTfLoading]  = useState(false);
+  const { rows: tfRows, loading: tfLoading } = useChartCandles(pair, chartTf, true, 10_000);
   // Every tfRows-derived effect below (indicators, news lines, trendline
   // anchors) needs each candle's UTC seconds — shared here so a 10s live
   // poll parses each timestamp once instead of once per consumer.
@@ -3836,9 +3848,12 @@ function PriceHistoryChart({
     () => tfRows.map(r => Math.floor(new Date(r.timestamp).getTime() / 1000) as UTCTimestamp),
     [tfRows]
   );
-  const [activeInds, setActiveInds] = useState<Set<IndKey>>(
-    () => new Set((initialChartView?.activeInds ?? ["volume"]) as IndKey[])
-  );
+  const [activeInds, setActiveInds] = useState<Set<IndKey>>(() => {
+    const enabled = new Set((initialChartView?.activeInds ?? ["volume"]) as IndKey[]);
+    // Keep the pane on for existing layouts unless explicitly switched off.
+    if (initialChartView?.showRsi14 !== false) enabled.add("rsi14");
+    return enabled;
+  });
 
   // Open positions on the currently viewed instrument, from the Trade Log —
   // an "open" trade is one with no closedAt yet. Plotted as full-width
@@ -3857,14 +3872,14 @@ function PriceHistoryChart({
   // with empty/unrelated dep arrays — see candleColorSchemeRef above) so
   // switching instruments still picks up the right decimal precision.
   const pairRef = useRef(pair);
-  useEffect(() => { pairRef.current = pair; }, [pair]);
+  useLayoutEffect(() => { pairRef.current = pair; }, [pair]);
   // Quad View tiles can change instrument in place (InstrumentPicker) without
   // remounting the chart, so the watermark primitive's text needs its own
   // sync effect rather than only being set once at createSeries time.
   useEffect(() => {
     if (watermarkPrimRef.current) {
       watermarkPrimRef.current._text = pair;
-      chartRef.current?.applyOptions({});
+      repaintOverlay();
     }
   }, [pair]);
   const [showCandleSettings, setShowCandleSettings] = useState(false);
@@ -3878,13 +3893,11 @@ function PriceHistoryChart({
   const [show1HZones,    setShow1HZones]    = useState(initialChartView?.show1HZones ?? false);
   const [show15MZones,   setShow15MZones]   = useState(initialChartView?.show15MZones ?? false);
   const [show5MZones,    setShow5MZones]    = useState(initialChartView?.show5MZones ?? false);
-  // Polled every 10s so each zone timeframe's still-forming candle keeps
-  // tracking live price (see useLiveCandles).
-  const dailyZoneCandles = useLiveCandles(pair, "1D",  showDailyZones,  10_000);
-  const h4ZoneCandles    = useLiveCandles(pair, "4H",  show4HZones,     10_000);
-  const h1ZoneCandles    = useLiveCandles(pair, "1H",  show1HZones,     10_000);
-  const m15ZoneCandles   = useLiveCandles(pair, "15M", show15MZones,    10_000);
-  const m5ZoneCandles    = useLiveCandles(pair, "5M",  show5MZones,     10_000);
+  const dailyZoneCandles = useChartCandles(pair, "1D", showDailyZones, 10_000).rows;
+  const h4ZoneCandles = useChartCandles(pair, "4H", show4HZones, 10_000).rows;
+  const h1ZoneCandles = useChartCandles(pair, "1H", show1HZones, 10_000).rows;
+  const m15ZoneCandles = useChartCandles(pair, "15M", show15MZones, 10_000).rows;
+  const m5ZoneCandles = useChartCandles(pair, "5M", show5MZones, 10_000).rows;
 
   // Auto trendline toggles — Weekly on by default, Daily/4H/1H/15M/5M/1M off
   const [showWeeklyTrend, setShowWeeklyTrend] = useState(initialChartView?.showWeeklyTrend ?? true);
@@ -3894,28 +3907,25 @@ function PriceHistoryChart({
   const [show15MTrend,    setShow15MTrend]    = useState(initialChartView?.show15MTrend ?? false);
   const [show5MTrend,     setShow5MTrend]     = useState(initialChartView?.show5MTrend ?? false);
   const [show1MTrend,     setShow1MTrend]     = useState(initialChartView?.show1MTrend ?? false);
-  // Fetched once per toggle/pair change — no polling (see useLiveCandles;
-  // this predates it and is intentional, unlike the zone candles above).
-  const weeklyTrendCandles = useLiveCandles(pair, "1W",  showWeeklyTrend);
-  const dailyTrendCandles  = useLiveCandles(pair, "1D",  showDailyTrend);
-  const h4TrendCandles     = useLiveCandles(pair, "4H",  show4HTrend);
-  const h1TrendCandles     = useLiveCandles(pair, "1H",  show1HTrend);
-  const m15TrendCandles    = useLiveCandles(pair, "15M", show15MTrend);
-  const m5TrendCandles     = useLiveCandles(pair, "5M",  show5MTrend);
-  const m1TrendCandles     = useLiveCandles(pair, "1M",  show1MTrend);
+  const weeklyTrendCandles = useChartCandles(pair, "1W", showWeeklyTrend).rows;
+  const dailyTrendCandles = useChartCandles(pair, "1D", showDailyTrend).rows;
+  const h4TrendCandles = useChartCandles(pair, "4H", show4HTrend).rows;
+  const h1TrendCandles = useChartCandles(pair, "1H", show1HTrend).rows;
+  const m15TrendCandles = useChartCandles(pair, "15M", show15MTrend).rows;
+  const m5TrendCandles = useChartCandles(pair, "5M", show5MTrend).rows;
+  const m1TrendCandles = useChartCandles(pair, "1M", show1MTrend).rows;
 
   // Pivot Points toggles — master on/off lives on activeInds ("pivots"),
   // same as Reversal/8AM Box; these four control which timeframe(s) render
   // once the indicator itself is active. Weekly/Daily on by default, rest opt-in.
-  const [showPivotWeekly, setShowPivotWeekly] = useState(true);
-  const [showPivotDaily,  setShowPivotDaily]  = useState(true);
-  const [showPivot4H,     setShowPivot4H]     = useState(false);
-  const [showPivot1H,     setShowPivot1H]     = useState(false);
-  // One-shot per toggle/pair change, same as the trendline candles above.
-  const pivotWeeklyCandles = useLiveCandles(pair, "1W", showPivotWeekly);
-  const pivotDailyCandles  = useLiveCandles(pair, "1D", showPivotDaily);
-  const pivot4HCandles     = useLiveCandles(pair, "4H", showPivot4H);
-  const pivot1HCandles     = useLiveCandles(pair, "1H", showPivot1H);
+  const [showPivotWeekly, setShowPivotWeekly] = useWorkspaceFlag(workspace + ".showPivotWeekly", true);
+  const [showPivotDaily,  setShowPivotDaily]  = useWorkspaceFlag(workspace + ".showPivotDaily", true);
+  const [showPivot4H,     setShowPivot4H]     = useWorkspaceFlag(workspace + ".showPivot4H", false);
+  const [showPivot1H,     setShowPivot1H]     = useWorkspaceFlag(workspace + ".showPivot1H", false);
+  const pivotWeeklyCandles = useChartCandles(pair, "1W", showPivotWeekly).rows;
+  const pivotDailyCandles = useChartCandles(pair, "1D", showPivotDaily).rows;
+  const pivot4HCandles = useChartCandles(pair, "4H", showPivot4H).rows;
+  const pivot1HCandles = useChartCandles(pair, "1H", showPivot1H).rows;
   const [showPivotSettings, setShowPivotSettings] = useState(false);
   const [pivotSettingsPos, setPivotSettingsPos] = useState<{ top: number; left: number } | null>(null);
   const pivotBtnRef = useRef<HTMLButtonElement>(null);
@@ -3925,11 +3935,11 @@ function PriceHistoryChart({
   // driven by the calendarEvents already fetched for the Economic Calendar
   // panel (no separate fetch).
   const [showNews, setShowNews] = useState(initialChartView?.showNews ?? false);
-  const [newsCategoryVisibility, setNewsCategoryVisibility] = useState<Record<NewsCategoryKey, boolean>>({
+  const [newsCategoryVisibility, setNewsCategoryVisibility] = useWorkspaceRecord<NewsCategoryKey, boolean>(workspace + ".news", {
     fomc: true, sep: true, fomc_presser: true, fomc_minutes: true,
     cpi: true, pce: true, jobs: true, gdp: true, ism: true, jolts: true, retail_sales: true, ppi: true, jobless_claims: true,
     auction: true,
-  });
+  }, v => typeof v === "boolean");
   // Single master switch for the non-USD leg of the pair (e.g. EUR on a
   // EUR/USD chart) — deliberately NOT a per-country/per-category toggle set
   // like the USD categories above. Every curated USD category has its own
@@ -3938,7 +3948,7 @@ function PriceHistoryChart({
   // every central bank/statistics office. Instead this plots whatever
   // high-impact events the live feed + persisted archive actually have for
   // the charted pair's other currency — see the isForeignNewsCandidate loop.
-  const [showForeignNews, setShowForeignNews] = useState(false);
+  const [showForeignNews, setShowForeignNews] = useWorkspaceFlag(workspace + ".showForeignNews", false);
   const [showNewsSettings, setShowNewsSettings] = useState(false);
   const [newsSettingsPos, setNewsSettingsPos] = useState<{ top: number; left: number } | null>(null);
   const newsBtnRef = useRef<HTMLButtonElement>(null);
@@ -3971,7 +3981,7 @@ function PriceHistoryChart({
   // nearest of that bar's O/H/L/C instead of the raw cursor position. Applied
   // in onChartClick (final placement) and the crosshair-move handler (the
   // rubber-band preview) below, both via snapPriceToOHLC.
-  const [magnetMode, setMagnetMode] = useState(false);
+  const [magnetMode, setMagnetMode] = useWorkspaceFlag(workspace + ".magnetMode", false);
   useEffect(() => { magnetModeRef.current = magnetMode; }, [magnetMode]);
   // Layers panel — lists every drawing on the current chart with a per-item
   // show/hide toggle (see toggleDrawingHidden). Same popover pattern as the
@@ -4051,30 +4061,23 @@ function PriceHistoryChart({
 
   // Trendline count per timeframe — how many support + resistance rays to
   // draw for each, configurable from the Lines settings panel.
-  const [trendCounts, setTrendCounts] = useState<{ W: number; D: number; H4: number; H1: number; M15: number; M5: number; M1: number }>({
+  const [trendCounts, setTrendCounts] = useWorkspaceRecord<"W" | "D" | "H4" | "H1" | "M15" | "M5" | "M1", number>(workspace + ".trendCounts", {
     W: 1, D: 1, H4: 1, H1: 1, M15: 1, M5: 1, M1: 1,
-  });
+  }, v => typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= 10);
   // Trendline color per timeframe, configurable from the same Lines settings
   // panel — all default to the original blue.
-  const [trendColors, setTrendColors] = useState<{ W: string; D: string; H4: string; H1: string; M15: string; M5: string; M1: string }>({
+  const [trendColors, setTrendColors] = useWorkspaceRecord<"W" | "D" | "H4" | "H1" | "M15" | "M5" | "M1", string>(workspace + ".trendColors", {
     W: TRENDLINE_COLOR, D: TRENDLINE_COLOR, H4: TRENDLINE_COLOR, H1: TRENDLINE_COLOR,
     M15: TRENDLINE_COLOR, M5: TRENDLINE_COLOR, M1: TRENDLINE_COLOR,
-  });
+  }, v => typeof v === "string" && TRENDLINE_COLOR_PRESETS.includes(v));
   // Which timeframe row (if any) has its color swatch picker expanded —
   // hidden by default, opened per-row via the swatch button beside the count.
   const [openTrendColorKey, setOpenTrendColorKey] = useState<string | null>(null);
-  const [showTrendSettings, setShowTrendSettings] = useState(false);
-  const [trendSettingsPos, setTrendSettingsPos] = useState<{ top: number; left: number } | null>(null);
-  const trendSettingsGroupRef = useRef<HTMLDivElement>(null);
-  const trendSettingsPopoverRef = useRef<HTMLDivElement>(null);
 
   // Supply & Demand zone settings
-  const [showZoneSettings, setShowZoneSettings] = useState(false);
-  const [zoneSettingsPos, setZoneSettingsPos] = useState<{ top: number; left: number } | null>(null);
-  const zoneSettingsGroupRef = useRef<HTMLDivElement>(null);
-  const zoneSettingsPopoverRef = useRef<HTMLDivElement>(null);
   const [showTappedZone, setShowTappedZone] = useState(initialChartView?.showTappedZone ?? true);
-  const [tapFadeCandles, setTapFadeCandles] = useState(DEFAULT_TAP_FADE_CANDLES);
+  const [tapFadeCandles, setTapFadeCandles] = useWorkspaceState(workspace + ".tapFade", DEFAULT_TAP_FADE_CANDLES,
+    v => typeof v === "number" && Number.isInteger(v) && v >= 1 && v <= 50 ? v : undefined);
 
   // Quad View toggle button — quadView/onToggleQuadView are owned by the
   // page (it decides whether to render this one chart or a 2x2 grid of 4),
@@ -4087,7 +4090,7 @@ function PriceHistoryChart({
 
   // Reports this component's actual rendered height (toolbar + canvas) up to
   // the parent, so the news/calendar panel beside it can be sized to
-  // bottom-align with the chart regardless of chartTf/heightBoost/expand mode.
+  // bottom-align with the chart regardless of timeframe or expand mode.
   useEffect(() => {
     if (!captureRef.current) return;
     const ro = new ResizeObserver(([entry]) => onHeightChange(entry.contentRect.height));
@@ -4099,6 +4102,8 @@ function PriceHistoryChart({
   const [showSnapshotPicker, setShowSnapshotPicker] = useState(false);
   const [snapshotPos, setSnapshotPos] = useState<{ top: number; left: number } | null>(null);
   const [snapshotDataUrl, setSnapshotDataUrl] = useState<string | null>(null);
+  const [snapshotFailed, setSnapshotFailed] = useState(false);
+  const [snapshotBusy, setSnapshotBusy] = useState(false);
   const [snapshotTrades, setSnapshotTrades] = useState<TradeWithJournal[]>([]);
   const [snapshotTradeId, setSnapshotTradeId] = useState<string | null>(null);
   const [snapshotKind, setSnapshotKind] = useState<"entry" | "exit" | "additional">("entry");
@@ -4147,6 +4152,7 @@ function PriceHistoryChart({
   useEffect(() => { reversalMaxCountRef.current = reversalMaxCount; }, [reversalMaxCount]);
   useEffect(() => { reversalPatternTypesRef.current = expandReversalGroups(reversalPatternGroups); }, [reversalPatternGroups]);
   useEffect(() => {
+    if (compact) return;
     setReversalSettings({
       zoneFilter: reversalZoneFilter,
       eightAmBoxFilter: reversalEightAmBoxFilter,
@@ -4157,13 +4163,14 @@ function PriceHistoryChart({
       showLabels: showReversalLabels,
       maxCount: reversalMaxCount,
     });
-  }, [reversalZoneFilter, reversalEightAmBoxFilter, reversalTrendlineFilter, reversalGannFilter, reversalFibFilter,
+  }, [compact, reversalZoneFilter, reversalEightAmBoxFilter, reversalTrendlineFilter, reversalGannFilter, reversalFibFilter,
       reversalPatternGroups, showReversalLabels, reversalMaxCount]);
   // Mirror the pattern-group + tapped-zone settings out to price_alert.py's
   // S/D reversal alert engine (see reversalSettingsJsonPath) — otherwise the
   // background engine has no way to see these localStorage-only preferences
   // and silently diverges from what's actually configured on this chart.
   useEffect(() => {
+    if (compact) return;
     reversalSettingsJsonPath
       .then(path => invoke("write_text_file", {
         path,
@@ -4173,7 +4180,7 @@ function PriceHistoryChart({
         }, null, 2),
       }))
       .catch(console.error);
-  }, [reversalPatternGroups, showTappedZone]);
+  }, [compact, reversalPatternGroups, showTappedZone]);
   // Label visibility doesn't change which candles are flagged as reversals
   // (unlike the filters above, which do and go through the heavier
   // applyData/setData path) — just push the flag onto the already-attached
@@ -4182,7 +4189,7 @@ function PriceHistoryChart({
   useEffect(() => {
     showReversalLabelsRef.current = showReversalLabels;
     if (reversalMarkerPrimRef.current) reversalMarkerPrimRef.current._showLabels = showReversalLabels;
-    chartRef.current?.applyOptions({});
+    repaintOverlay();
   }, [showReversalLabels]);
 
   const containerRef  = useRef<HTMLDivElement>(null);
@@ -4191,12 +4198,13 @@ function PriceHistoryChart({
   const priceLineRef  = useRef<any>(null);
   const openTradePriceLinesRef = useRef<any[]>([]);
   const plannedPriceLinesRef = useRef<any[]>([]);
+  const rsiPaneRef    = useRef<ReturnType<typeof addRsiPane> | null>(null);
   const indSeriesRef  = useRef<Partial<Record<IndKey, any[]>>>({});
   const bbFillPrimRef   = useRef<any>(null);
   const ichiCloudPrimRef = useRef<any>(null);
   const tfRowsRef     = useRef<RawCandleTf[]>([]);
   const viewModeRef   = useRef(viewMode);
-  const activeIndsRef = useRef<Set<IndKey>>(new Set(["volume"]));
+  const activeIndsRef = useRef(activeInds);
   const zonePrimRef   = useRef<ZoneBoxPrimitive | null>(null);
   const zoneBoxesRef  = useRef<ZoneBox[]>([]);
   const trendPrimRef  = useRef<TrendlinePrimitive | null>(null);
@@ -4253,7 +4261,15 @@ function PriceHistoryChart({
   // range/autoscale. True only for a genuine new instrument/timeframe load;
   // false for the background live-candle poll below, so the forming bar's
   // O/H/L/C can refresh without yanking the user's view.
+  const stopViewport = useRef<(() => void) | undefined>(undefined);
+  const currentTimes = useRef(tfTimes);
+  useLayoutEffect(() => { currentTimes.current = tfTimes; }, [tfTimes]);
   const shouldResetViewRef = useRef(true);
+  const paintRef = useRef<ReturnType<typeof watchChartPaint> | null>(null);
+  const repaintOverlay = useCallback(() => {
+    chartRef.current?.applyOptions({});
+    if (!shouldResetViewRef.current) paintRef.current?.request();
+  }, []);
 
   // ORB (Opening Range Breakout) boxes — independent 15M candle fetch,
   // mirrors the zone-candle fetch pattern below, only active while the
@@ -4263,11 +4279,11 @@ function PriceHistoryChart({
   // box can't anchor to a real candle at those timeframes — hide it above 1H.
   const eightAmBoxEligibleTf = chartTf === "1H" || chartTf === "15M" || chartTf === "5M" || chartTf === "1M";
   const showEightAmBox = activeInds.has("session8am") && eightAmBoxEligibleTf;
-  const eightAmCandles = useLiveCandles(pair, "15M", showEightAmBox, 10_000);
-  const [showOrbNY,     setShowOrbNY]     = useState(true);
-  const [showOrbTokyo,  setShowOrbTokyo]  = useState(true);
-  const [showOrbLondon, setShowOrbLondon] = useState(true);
-  const [showOrb930,    setShowOrb930]    = useState(false);
+  const eightAmCandles = useChartCandles(pair, "15M", showEightAmBox, 10_000).rows;
+  const [showOrbNY,     setShowOrbNY]     = useWorkspaceFlag(workspace + ".showOrbNY", true);
+  const [showOrbTokyo,  setShowOrbTokyo]  = useWorkspaceFlag(workspace + ".showOrbTokyo", true);
+  const [showOrbLondon, setShowOrbLondon] = useWorkspaceFlag(workspace + ".showOrbLondon", true);
+  const [showOrb930,    setShowOrb930]    = useWorkspaceFlag(workspace + ".showOrb930", false);
   const [showOrbSettings, setShowOrbSettings] = useState(false);
   const [orbSettingsPos, setOrbSettingsPos] = useState<{ top: number; left: number } | null>(null);
   const orbBtnRef = useRef<HTMLButtonElement>(null);
@@ -4285,7 +4301,7 @@ function PriceHistoryChart({
   useEffect(() => {
     eightAmBoxesRef.current = eightAmBoxes;
     if (eightAmBoxPrimRef.current) eightAmBoxPrimRef.current._boxes = eightAmBoxes;
-    chartRef.current?.applyOptions({});
+    repaintOverlay();
   }, [eightAmBoxes]);
 
   // Trading session boxes (Tokyo/London/New York) — its own toolbar button +
@@ -4302,14 +4318,14 @@ function PriceHistoryChart({
   // over across an instrument switch, a trip to another page, or a full app
   // restart instead of needing to be turned back on every time.
   useEffect(() => {
-    if (compact) return;
     setChartViewSettings({
-      viewMode, activeInds: [...activeInds], candleColorScheme,
+      viewMode, activeInds: [...activeInds].filter(key => key !== "rsi14"), candleColorScheme,
+      showRsi14: activeInds.has("rsi14"),
       showDailyZones, show4HZones, show1HZones, show15MZones, show5MZones,
       showWeeklyTrend, showDailyTrend, show4HTrend, show1HTrend, show15MTrend, show5MTrend, show1MTrend,
       showNews, showTappedZone, showSessions, sessionVisibility, sessionBackCount,
-    });
-  }, [compact, viewMode, activeInds, candleColorScheme,
+    }, quadSlot);
+  }, [quadSlot, viewMode, activeInds, candleColorScheme,
       showDailyZones, show4HZones, show1HZones, show15MZones, show5MZones,
       showWeeklyTrend, showDailyTrend, show4HTrend, show1HTrend, show15MTrend, show5MTrend, show1MTrend,
       showNews, showTappedZone, showSessions, sessionVisibility, sessionBackCount]);
@@ -4317,7 +4333,7 @@ function PriceHistoryChart({
   // session boxes can't anchor to a real candle above 1H — hide them there.
   const sessionBoxEligibleTf = chartTf === "1H" || chartTf === "15M" || chartTf === "5M" || chartTf === "1M";
   const sessionsActive = showSessions && sessionBoxEligibleTf;
-  const sessionCandles = useLiveCandles(pair, "1H", sessionsActive, 10_000);
+  const sessionCandles = useChartCandles(pair, "1H", sessionsActive, 10_000).rows;
   const marketSessionBoxes = useMemo(
     () => sessionsActive ? computeMarketSessionBoxes(sessionCandles, sessionVisibility, sessionBackCount) : [],
     [sessionsActive, sessionCandles, sessionVisibility, sessionBackCount]
@@ -4325,30 +4341,12 @@ function PriceHistoryChart({
   useEffect(() => {
     marketSessionBoxesRef.current = marketSessionBoxes;
     if (marketSessionPrimRef.current) marketSessionPrimRef.current._boxes = marketSessionBoxes;
-    chartRef.current?.applyOptions({});
+    repaintOverlay();
   }, [marketSessionBoxes]);
 
-  useEffect(() => { tfRowsRef.current    = tfRows;     }, [tfRows]);
+  useLayoutEffect(() => { tfRowsRef.current = tfRows; }, [tfRows]);
   useEffect(() => { viewModeRef.current  = viewMode;   }, [viewMode]);
   useEffect(() => { activeIndsRef.current = activeInds; }, [activeInds]);
-
-  // Fetch on tf / pair change — also clears stale indicator series
-  useEffect(() => {
-    setTfLoading(true);
-    setTfRows([]);
-    if (chartRef.current)
-      activeIndsRef.current.forEach(key => removeIndSeries(key));
-    shouldResetViewRef.current = true;
-    // Guards against a switch back to the previous pair/tf before this
-    // fetch resolves — without it, a superseded fetch's late resolution
-    // could overwrite tfRows with the WRONG instrument's candles.
-    let cancelled = false;
-    getLiveCandles(pair, chartTf)
-      .then(candles => { if (!cancelled) setTfRows(candles); })
-      .catch(() => {})
-      .finally(() => { if (!cancelled) setTfLoading(false); });
-    return () => { cancelled = true; };
-  }, [chartTf, pair]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Drawings are scoped per INSTRUMENT only, not timeframe (see
   // DrawingPrimitive / getChartDrawings) — a fib retracement's (time, price)
@@ -4365,25 +4363,6 @@ function PriceHistoryChart({
     setSelectedDrawingId(null);
     cancelPendingDrawing();
   }, [pair]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  // Poll the main chart's candles every 10s (same cadence as the zone/session
-  // candle fetches above) so the forming bar's O/H/L/C tracks live price.
-  // resetView stays false here — only the initial tf/pair load above resets
-  // the visible range/autoscale.
-  useEffect(() => {
-    let cancelled = false;
-    const poll = () => {
-      shouldResetViewRef.current = false;
-      getLiveCandles(pair, chartTf)
-        .then(candles => { if (!cancelled) setTfRows(candles); })
-        .catch(() => {});
-    };
-    const id = setInterval(poll, 10_000);
-    return () => { cancelled = true; clearInterval(id); };
-  }, [chartTf, pair]);
-
-  // Zone/session/trend/pivot candle fetching now lives in useLiveCandles
-  // (see its definition, and where dailyZoneCandles etc. are declared above).
 
   // Fair-value-gap zone detection is O(n^2)-ish over the candle series — run
   // it once per timeframe whenever that timeframe's candles actually change,
@@ -4408,7 +4387,7 @@ function PriceHistoryChart({
     if (show1MTrend)     lines = lines.concat(computeAutoTrendlines(m1TrendCandles,     2, trendCounts.M1,  trendColors.M1,  "1M"));
     trendLinesRef.current = lines;
     if (trendPrimRef.current) trendPrimRef.current._lines = lines;
-    chartRef.current?.applyOptions({});
+    repaintOverlay();
   }, [showWeeklyTrend, showDailyTrend, show4HTrend, show1HTrend, show15MTrend, show5MTrend, show1MTrend,
       weeklyTrendCandles, dailyTrendCandles, h4TrendCandles, h1TrendCandles, m15TrendCandles, m5TrendCandles, m1TrendCandles,
       trendCounts, trendColors]);
@@ -4425,7 +4404,7 @@ function PriceHistoryChart({
       if (showPivot1H)     boxes = boxes.concat(computeCurrentPivotBoxes(pivot1HCandles, "1H"));
     }
     if (pivotPrimRef.current) pivotPrimRef.current._boxes = boxes;
-    chartRef.current?.applyOptions({});
+    repaintOverlay();
   }, [activeInds, showPivotWeekly, showPivotDaily, showPivot4H, showPivot1H,
       pivotWeeklyCandles, pivotDailyCandles, pivot4HCandles, pivot1HCandles]);
 
@@ -4790,7 +4769,7 @@ function PriceHistoryChart({
       newsLinePrimRef.current._barTimes = tfTimes;
       newsLinePrimRef.current._applyBarCorrection = chartTf !== "1D" && chartTf !== "1W";
     }
-    chartRef.current?.applyOptions({});
+    repaintOverlay();
   }, [showNews, newsCategoryVisibility, showForeignNews, calendarEvents, storedEconomicEvents, treasuryAuctions, pair, tfRows, tfTimes, chartTf]);
 
   // Open positions for the currently viewed instrument — polled every 30s
@@ -4799,11 +4778,11 @@ function PriceHistoryChart({
   // instrument is stored WITH the "/" (e.g. "NZD/CHF"), matching pair as-is.
   useEffect(() => {
     let cancelled = false;
+    setOpenTrades([]);
     const load = async () => {
       try {
-        const settings = await getSettings();
-        const accountId = settings?.selectedAccountId ?? "acc-1";
-        const trades = await getAllTradesWithJournal(accountId);
+        const account = await getSelectedAccount();
+        const trades = account ? await getAllTradesWithJournal(account.id) : [];
         const open = trades.filter(t => t.closedAt == null && t.instrument.toUpperCase() === pair.toUpperCase());
         if (!cancelled) setOpenTrades(open);
       } catch (err) {
@@ -4904,7 +4883,7 @@ function PriceHistoryChart({
     const boxes = showTappedZone ? [...freshBoxes, ...tappedBoxes] : freshBoxes;
     zoneBoxesRef.current = boxes;
     if (zonePrimRef.current) zonePrimRef.current._zones = boxes;
-    chartRef.current?.applyOptions({});
+    repaintOverlay();
   }, [showDailyZones, show4HZones, show1HZones, show15MZones, show5MZones,
       dailyZoneCandles, h4ZoneCandles, h1ZoneCandles, m15ZoneCandles, m5ZoneCandles,
       dailyZonesAll, h4ZonesAll, h1ZonesAll, m15ZonesAll, m5ZonesAll, tfRows, livePrice, showTappedZone, tapFadeCandles]);
@@ -4912,6 +4891,11 @@ function PriceHistoryChart({
   // ── Indicator series helpers ────────────────────────────────────────────────
 
   const removeIndSeries = useCallback((key: IndKey) => {
+    if (key === "rsi14") {
+      rsiPaneRef.current?.remove();
+      rsiPaneRef.current = null;
+      return;
+    }
     const existing = indSeriesRef.current[key];
     if (existing && chartRef.current) {
       existing.forEach((s: any) => { try { chartRef.current!.removeSeries(s); } catch (_) {} });
@@ -4929,7 +4913,7 @@ function PriceHistoryChart({
   // Reusing the existing series via setData() when one is already present
   // for this key (only true on a same-pair/tf live tick — a genuine
   // pair/tf change clears indSeriesRef via removeIndSeries first, see the
-  // chartTf/pair effect above) keeps the chart-object churn to new-load and
+  // chartTf/pair effect below) keeps the chart-object churn to new-load and
   // toggle-on/off only.
   // times/closes are optional precomputed arrays for candles — when the
   // caller is about to call this once per active indicator for the same
@@ -4942,15 +4926,18 @@ function PriceHistoryChart({
     if (!chart || candles.length === 0) return;
 
     const times  = precomputedTimes  ?? candles.map(r => Math.floor(new Date(r.timestamp).getTime() / 1000) as UTCTimestamp);
+    if (key === "rsi14") {
+      rsiPaneRef.current ??= addRsiPane(chart, workspace);
+      rsiPaneRef.current.update(candles, times);
+      return;
+    }
     const closes = precomputedCloses ?? candles.map(r => r.close);
     const toData = (vals: (number | null)[]) =>
       vals.reduce<{ time: UTCTimestamp; value: number }[]>((acc, v, i) => {
         if (v !== null) acc.push({ time: times[i], value: v });
         return acc;
       }, []);
-    const indDecimals = decimalsForPair(pairRef.current, closes[closes.length - 1]);
-    const indOpts = { lastValueVisible: false, priceLineVisible: false,
-                      priceFormat: { type: "price" as const, precision: indDecimals, minMove: 1 / 10 ** indDecimals } };
+    const indOpts = mainSeriesOptions(pairRef.current, closes[closes.length - 1]);
 
     if (key === "bb") {
       const { upper, middle, lower } = computeBB(closes);
@@ -5121,29 +5108,15 @@ function PriceHistoryChart({
       s.setData(maData);
       indSeriesRef.current[key] = [s];
     }
-  }, [removeIndSeries]);
+  }, [removeIndSeries, workspace]);
 
   // ── Price series helpers ────────────────────────────────────────────────────
 
-  // resetView must only be true for a genuine new instrument/timeframe load
-  // (see the tfRows-changed effect below) — NOT for routine recolors
-  // (reversal-candle toggle, zone-sync recolor, viewMode toggle). Those call
-  // applyData with the SAME underlying candles just to refresh point colors,
-  // and resetting the visible time range / price autoscale on every one of
-  // those (e.g. every 5s live-price tick while zones are showing) yanked the
-  // chart back to its default view out from under the user mid-look.
-  const applyData = useCallback((candles: RawCandleTf[], mode: string, resetView: boolean) => {
+  // Routine recolors and live polls reuse the current viewport.
+  const applyData = useCallback((candles: RawCandleTf[], mode: string) => {
     const chart  = chartRef.current;
     const series = seriesRef.current;
     if (!chart || !series || candles.length === 0) return;
-    if (resetView) {
-      // Re-enable price-axis autoscale on a fresh load — a prior manual drag
-      // of the price axis (on whatever instrument was showing before)
-      // otherwise pins the old fixed range, which is meaningless once the
-      // data switches to a different instrument that trades at a completely
-      // different price magnitude (e.g. sub-1 vs. several thousand).
-      chart.priceScale("right").applyOptions({ autoScale: true });
-    }
     if (mode === "candles") {
       const showReversals = activeIndsRef.current.has("reversal");
       const reversalFlags = showReversals ? computeReversalFlags(
@@ -5195,16 +5168,6 @@ function PriceHistoryChart({
       priceLineRef.current = series.createPriceLine({ price: last.close, color: isUp ? upColor : downColor,
         lineWidth: 1, lineStyle: LineStyle.Dashed, axisLabelVisible: true, title: "" });
     }
-    if (resetView) {
-      // Zoom to the most recent 120 candles rather than fitting the full
-      // (up to 5000-bar) loaded history.
-      const n = candles.length;
-      if (n > 120) {
-        chart.timeScale().setVisibleLogicalRange({ from: n - 120, to: n + 2 });
-      } else {
-        chart.timeScale().fitContent();
-      }
-    }
   }, []);
 
   // Reversal-candle highlighting is gated by which supply/demand zones and
@@ -5223,7 +5186,7 @@ function PriceHistoryChart({
     [drawings, reversalGannFilter, reversalFibFilter]
   );
   useEffect(() => {
-    if (activeInds.has("reversal") && tfRows.length > 0) applyData(tfRows, viewModeRef.current, false);
+    if (activeInds.has("reversal") && tfRows.length > 0) applyData(tfRows, viewModeRef.current);
   }, [showDailyZones, show4HZones, show1HZones, show15MZones, show5MZones,
       dailyZonesAll, h4ZonesAll, h1ZonesAll, m15ZonesAll, m5ZonesAll,
       dailyZoneCandles, h4ZoneCandles, h1ZoneCandles, m15ZoneCandles, m5ZoneCandles,
@@ -5240,28 +5203,27 @@ function PriceHistoryChart({
     else               { next.add(key);    addIndSeries(key, tfRowsRef.current); }
     activeIndsRef.current = next;
     setActiveInds(next);
-    if (key === "reversal") applyData(tfRowsRef.current, viewModeRef.current, false);
+    if (key === "reversal") applyData(tfRowsRef.current, viewModeRef.current);
   }, [addIndSeries, removeIndSeries, applyData]);
 
   const createSeries = useCallback((chart: IChartApi, mode: string) => {
     if (seriesRef.current) { chart.removeSeries(seriesRef.current); seriesRef.current = null; priceLineRef.current = null; zonePrimRef.current = null; trendPrimRef.current = null; eightAmBoxPrimRef.current = null; marketSessionPrimRef.current = null; reversalMarkerPrimRef.current = null; pivotPrimRef.current = null; newsLinePrimRef.current = null; watermarkPrimRef.current = null; drawingPrimRef.current = null; }
+    const options = mainSeriesOptions(pairRef.current, tfRowsRef.current[tfRowsRef.current.length - 1]?.close);
     if (mode === "candles") {
       const { up, down } = CANDLE_COLOR_SCHEMES[candleColorSchemeRef.current];
       const s = chart.addSeries(CandlestickSeries, {
+        ...options,
         upColor: up, downColor: down,
         borderUpColor: up, borderDownColor: down,
         wickUpColor:   up, wickDownColor:   down,
       });
-      const mainDecimals = decimalsForPair(pairRef.current, tfRowsRef.current[tfRowsRef.current.length - 1]?.close);
-      s.applyOptions({ priceFormat: { type: "price", precision: mainDecimals, minMove: 1 / 10 ** mainDecimals } });
       seriesRef.current = s;
     } else {
       const s = chart.addSeries(AreaSeries, {
+        ...options,
         lineColor: "#60a5fa", lineWidth: 2,
         topColor: "rgba(96,165,250,0.18)", bottomColor: "rgba(96,165,250,0)",
       });
-      const mainDecimals = decimalsForPair(pairRef.current, tfRowsRef.current[tfRowsRef.current.length - 1]?.close);
-      s.applyOptions({ priceFormat: { type: "price", precision: mainDecimals, minMove: 1 / 10 ** mainDecimals } });
       seriesRef.current = s;
     }
     const zonePrim = new ZoneBoxPrimitive(zoneBoxesRef.current);
@@ -5301,10 +5263,10 @@ function PriceHistoryChart({
       (seriesRef.current as any).attachPrimitive(watermarkPrim);
       watermarkPrimRef.current = watermarkPrim;
     }
-    // False: this fires on mount (no data yet, so a no-op) and on viewMode
+    // This fires on mount (no data yet, so a no-op) and on viewMode
     // toggle (candles/line) — the series is recreated, but the user's
     // existing pan/zoom on this same instrument's data shouldn't reset.
-    if (tfRowsRef.current.length > 0) applyData(tfRowsRef.current, mode, false);
+    if (tfRowsRef.current.length > 0) applyData(tfRowsRef.current, mode);
   }, [applyData, compact]);
 
   // Live color-scheme swap for the already-attached candlestick series —
@@ -5341,41 +5303,34 @@ function PriceHistoryChart({
     }
   }, [candleColorScheme, viewMode]);
 
-  // Init chart once
-  useEffect(() => {
+  // Init the chart before the layout effect that clears it for a new selection.
+  useLayoutEffect(() => {
     if (!containerRef.current) return;
     const chart = createChart(containerRef.current, {
       height: 480,
-      layout: { background: { type: ColorType.Solid, color: "#0f1117" }, textColor: "#94a3b8", fontSize: 11 },
+      layout: {
+        background: { type: ColorType.Solid, color: "#0f1117" }, textColor: "#94a3b8", fontSize: 11,
+        panes: { enableResize: true, separatorColor: "#293142", separatorHoverColor: "#64748b" },
+      },
       grid: { vertLines: { color: "rgba(148,163,184,0.06)" }, horzLines: { color: "rgba(148,163,184,0.06)" } },
       crosshair: { mode: CrosshairMode.Normal },
       timeScale: {
         borderColor: "rgba(148,163,184,0.15)", timeVisible: true, secondsVisible: false,
-        tickMarkFormatter: formatNyTickMark,
+        lockVisibleTimeRangeOnResize: true, tickMarkFormatter: formatNyTickMark,
       },
-      localization: { timeFormatter: formatNyCrosshairTime, priceFormatter: (p: number) => formatPrice(p, decimalsForPair(pairRef.current, p)) },
+      localization: { timeFormatter: formatNyCrosshairTime },
       rightPriceScale: { borderColor: "rgba(148,163,184,0.15)", scaleMargins: { top: 0.08, bottom: 0.08 } },
     });
+    // Switching line/candle mode briefly removes the price series. Keep
+    // pane zero even when RSI is the only other enabled study.
+    chart.panes()[0].setPreserveEmptyPane(true);
     chartRef.current = chart;
-    createSeries(chart, viewModeRef.current);
-    let prevWidth = 0;
+    paintRef.current = watchChartPaint(chart, containerRef.current);
     const ro = new ResizeObserver(() => {
-      if (!containerRef.current) return;
-      const w = containerRef.current.clientWidth;
-      const h = containerRef.current.clientHeight;
-      if (w === 0 || h === 0) return;
-      chart.applyOptions({ width: w, height: h });
-      if (prevWidth === 0) {
-        // Same "most recent 120 candles" default as applyData — this first
-        // resize can land after data has already loaded (async panels above
-        // the chart reflow layout), which would otherwise stomp that zoom
-        // with a full-history fitContent() and land on the whole multi-year
-        // range instead of a recent window.
-        const n = tfRowsRef.current.length;
-        if (n > 120) chart.timeScale().setVisibleLogicalRange({ from: n - 120, to: n + 2 });
-        else         chart.timeScale().fitContent();
-      }
-      prevWidth = w;
+      const container = containerRef.current;
+      if (!container || shouldResetViewRef.current) return;
+      const { clientWidth, clientHeight } = container;
+      if (clientWidth && clientHeight) chart.resize(clientWidth, clientHeight, true);
     });
     ro.observe(containerRef.current);
 
@@ -5385,12 +5340,13 @@ function PriceHistoryChart({
     // rather than closing over one primitive instance, since the viewMode
     // effect below can recreate the series (and its attached primitive).
     const onCrosshairMove = (param: any) => {
-      lastMouseXYRef.current = (param?.point?.x !== undefined && param?.point?.y !== undefined)
+      const overPrice = (param?.paneIndex ?? 0) === 0;
+      lastMouseXYRef.current = overPrice && (param?.point?.x !== undefined && param?.point?.y !== undefined)
         ? { x: param.point.x, y: param.point.y } : null;
 
       const hitTest = newsLinePrimRef.current?._hitTest ?? [];
       const x = param?.point?.x;
-      if (x === undefined || hitTest.length === 0) { setNewsHover(null); }
+      if (!overPrice || x === undefined || hitTest.length === 0) { setNewsHover(null); }
       else {
         const hit = hitTest.find(h => Math.abs(h.xCss - x) <= 4);
         const rect = containerRef.current?.getBoundingClientRect();
@@ -5416,7 +5372,7 @@ function PriceHistoryChart({
       // the primitive directly (not React state) since this fires on every
       // mouse pixel and a repaint is already about to happen for the
       // crosshair itself.
-      if (pendingPointRef.current && drawingPrimRef.current) {
+      if (overPrice && pendingPointRef.current && drawingPrimRef.current) {
         const px = param?.point?.x, py = param?.point?.y;
         if (px !== undefined && py !== undefined && param.time !== undefined && seriesRef.current && chartRef.current) {
           const snap = magnetModeRef.current ? findMagnetSnap(chartRef.current, seriesRef.current, px, py, tfRowsRef.current) : null;
@@ -5441,6 +5397,7 @@ function PriceHistoryChart({
     // closing over state so this subscription (set up once, on mount) always
     // sees the current tool.
     const onChartClick = (param: any) => {
+      if ((param?.paneIndex ?? 0) !== 0) return;
       const series = seriesRef.current;
       const x = param?.point?.x, y = param?.point?.y;
       if (!series || x === undefined || y === undefined) return;
@@ -5525,6 +5482,7 @@ function PriceHistoryChart({
       const chart = chartRef.current, series = seriesRef.current;
       const xy = lastMouseXYRef.current;
       if (!chart || !series || !xy) return;
+      if (rsiPaneRef.current && !chart.panes()[0].getHTMLElement()?.contains(e.target as Node)) return;
 
       const id = selectedDrawingIdRef.current;
       const drawing = id ? drawingsRef.current.find(d => d.id === id) : undefined;
@@ -5629,6 +5587,10 @@ function PriceHistoryChart({
     containerRef.current.addEventListener("mousedown", onContainerMouseDown, { capture: true });
 
     return () => {
+      stopViewport.current?.();
+      stopViewport.current = undefined;
+      paintRef.current?.cancel();
+      paintRef.current = null;
       chart.unsubscribeCrosshairMove(onCrosshairMove);
       chart.unsubscribeClick(onChartClick);
       containerRef.current?.removeEventListener("mousedown", onContainerMouseDown, { capture: true });
@@ -5642,15 +5604,37 @@ function PriceHistoryChart({
         activeDragListenersRef.current = null;
       }
       ro.disconnect(); chart.remove();
+      rsiPaneRef.current = null;
       chartRef.current = null; seriesRef.current = null; indSeriesRef.current = {}; bbFillPrimRef.current = null; ichiCloudPrimRef.current = null; zonePrimRef.current = null; trendPrimRef.current = null; eightAmBoxPrimRef.current = null; marketSessionPrimRef.current = null; newsLinePrimRef.current = null; watermarkPrimRef.current = null; drawingPrimRef.current = null; openTradePriceLinesRef.current = []; plannedPriceLinesRef.current = [];
     };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Recreate price series on viewMode change (indicator series survive)
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!chartRef.current) return;
     createSeries(chartRef.current, viewMode);
   }, [viewMode, createSeries]);
+
+  // Retire the previous plot before the new pair label can be painted. Keep
+  // the container and toolbar mounted so its size and indicator settings survive.
+  useLayoutEffect(() => {
+    stopViewport.current?.();
+    stopViewport.current = undefined;
+    paintRef.current?.cancel();
+    shouldResetViewRef.current = true;
+    const chart = chartRef.current;
+    const series = seriesRef.current;
+    if (!chart || !series) return;
+    // Preserve a manually resized pane while changing instruments/timeframes.
+    rsiPaneRef.current?.update([], []);
+    activeIndsRef.current.forEach(key => { if (key !== "rsi14") removeIndSeries(key); });
+    if (priceLineRef.current) series.removePriceLine(priceLineRef.current);
+    priceLineRef.current = null;
+    series.setData([]);
+    // Lightweight Charts skips even a forced resize at unchanged dimensions.
+    // Keep the widget collapsed while empty, then paint at the real size once.
+    chart.resize(0, 0);
+  }, [pair, chartTf, removeIndSeries]);
 
   // Draw open-position entry/SL/TP lines — full-width price lines, same
   // mechanism as the live last-price line, since an open position is still
@@ -5734,8 +5718,8 @@ function PriceHistoryChart({
   // poll; shouldResetViewRef distinguishes the two so only the former resets
   // the visible range and price autoscale.
   useEffect(() => {
-    if (tfRows.length === 0) return;
-    applyData(tfRows, viewModeRef.current, shouldResetViewRef.current);
+    if (!tfRows.length || !chartRef.current || !seriesRef.current || !containerRef.current) return;
+    applyData(tfRows, viewModeRef.current);
     // tfTimes comes from the shared useMemo above; closes has no other
     // consumer so it's still computed fresh here.
     const tfCloses = tfRows.map(r => r.close);
@@ -5751,7 +5735,16 @@ function PriceHistoryChart({
         t: tfTimes[i], h: r.high, l: r.low,
       }));
     }
-  }, [tfRows, tfTimes, applyData, addIndSeries]);
+    if (shouldResetViewRef.current) {
+      const viewport = chartViewport(workspace, pair, chartTf, tfTimes);
+      fitChartSeries(chartRef.current, pair, tfRows, containerRef.current, seriesRef.current, viewport);
+      stopViewport.current = watchChartViewport(chartRef.current, containerRef.current, workspace, pair, chartTf,
+        () => currentTimes.current);
+      shouldResetViewRef.current = false;
+    } else {
+      paintRef.current?.request();
+    }
+  }, [pair, chartTf, tfRows, tfTimes, applyData, addIndSeries, workspace]);
 
   const [showIndPanel, setShowIndPanel] = useState(false);
   const indBtnRef = useRef<HTMLButtonElement>(null);
@@ -5769,18 +5762,6 @@ function PriceHistoryChart({
     document.addEventListener("mousedown", close);
     return () => document.removeEventListener("mousedown", close);
   }, [showIndPanel]);
-
-  useEffect(() => {
-    if (!showTrendSettings) return;
-    const close = (e: MouseEvent) => {
-      const target = e.target as Node;
-      const insideGroup   = trendSettingsGroupRef.current?.contains(target);
-      const insidePopover = trendSettingsPopoverRef.current?.contains(target);
-      if (!insideGroup && !insidePopover) setShowTrendSettings(false);
-    };
-    document.addEventListener("mousedown", close);
-    return () => document.removeEventListener("mousedown", close);
-  }, [showTrendSettings]);
 
   useEffect(() => {
     if (!showReversalSettings) return;
@@ -5855,18 +5836,6 @@ function PriceHistoryChart({
   }, [showCandleSettings]);
 
   useEffect(() => {
-    if (!showZoneSettings) return;
-    const close = (e: MouseEvent) => {
-      const target = e.target as Node;
-      const insideGroup   = zoneSettingsGroupRef.current?.contains(target);
-      const insidePopover = zoneSettingsPopoverRef.current?.contains(target);
-      if (!insideGroup && !insidePopover) setShowZoneSettings(false);
-    };
-    document.addEventListener("mousedown", close);
-    return () => document.removeEventListener("mousedown", close);
-  }, [showZoneSettings]);
-
-  useEffect(() => {
     if (!showSnapshotPicker) return;
     const close = (e: MouseEvent) => {
       const target = e.target as Node;
@@ -5889,26 +5858,38 @@ function PriceHistoryChart({
     setSnapshotTradeId(null);
     setSnapshotKind("entry");
     setSnapshotDataUrl(null);
+    setSnapshotFailed(false);
+    setSnapshotBusy(true);
+    setSnapshotTrades([]);
     setSnapshotDescription("");
     setShowSnapshotPicker(true);
     const target = snapshotTargetRef?.current ?? captureRef.current;
-    if (target) {
-      try {
-        const dataUrl = await toPng(target, { pixelRatio: 2, backgroundColor: "#0f1117" });
-        setSnapshotDataUrl(dataUrl);
-      } catch (err) {
-        console.error("[PriceHistoryChart] screenshot capture failed:", err);
-      }
+    let timer: number | undefined;
+    try {
+      if (!target) throw new Error("Chart unavailable");
+      const dataUrl = await Promise.race([
+        chartPng(target),
+        new Promise<never>((_, reject) => {
+          timer = window.setTimeout(() => reject(new Error("Capture timed out")), 10000);
+        }),
+      ]);
+      if (!dataUrl.startsWith("data:image/png;base64,")) throw new Error("Empty snapshot");
+      setSnapshotDataUrl(dataUrl);
+    } catch {
+      setSnapshotFailed(true);
+    } finally {
+      window.clearTimeout(timer);
+      setSnapshotBusy(false);
     }
     try {
-      const settings = await getSettings();
-      const trades = await getAllTradesWithJournal(settings?.selectedAccountId ?? "acc-1");
+      const account = await getSelectedAccount();
+      const trades = account ? await getAllTradesWithJournal(account.id) : [];
       const todayStr = localDateStr();
       setSnapshotTrades(trades.filter(t => t.openedAt.slice(0, 10) === todayStr));
     } catch (err) {
       console.error("[PriceHistoryChart] failed to load trades for snapshot picker:", err);
     }
-  }, []);
+  }, [snapshotTargetRef]);
 
   const handleSaveSnapshot = useCallback(async () => {
     if (!snapshotDataUrl || !snapshotTradeId) return;
@@ -5952,6 +5933,23 @@ function PriceHistoryChart({
   // Quad View lock — this tile is "remote-controlled" (and its toolbar
   // greyed out) whenever it's a non-primary tile and the primary has locked.
   const quadDisabled = compact && quadLocked && !showSnapshotAndExpand;
+
+  const zoneOptions = [
+    ["D",   showDailyZones, setShowDailyZones],
+    ["4H",  show4HZones,    setShow4HZones],
+    ["1H",  show1HZones,    setShow1HZones],
+    ["15M", show15MZones,   setShow15MZones],
+    ["5M",  show5MZones,    setShow5MZones],
+  ] as const;
+  const trendOptions = [
+    ["W",   "W",   showWeeklyTrend, setShowWeeklyTrend],
+    ["D",   "D",   showDailyTrend,  setShowDailyTrend],
+    ["H4",  "4H",  show4HTrend,     setShow4HTrend],
+    ["H1",  "1H",  show1HTrend,     setShow1HTrend],
+    ["M15", "15M", show15MTrend,    setShow15MTrend],
+    ["M5",  "5M",  show5MTrend,     setShow5MTrend],
+    ["M1",  "1M",  show1MTrend,     setShow1MTrend],
+  ] as const;
 
   // Primary tile broadcasts its toolbar settings whenever any of them change
   // while locked. Deliberately re-broadcasts on every relevant change rather
@@ -6020,6 +6018,7 @@ function PriceHistoryChart({
     <button
       ref={snapshotBtnRef}
       onClick={handleSnapshotClick}
+      disabled={snapshotBusy || snapshotSaving}
       title="Save a snapshot of the chart + toolbar to a trade"
       style={{
         display: "flex", alignItems: "center", justifyContent: "center",
@@ -6069,292 +6068,77 @@ function PriceHistoryChart({
       ...(compact ? { height: "100%" } : {}),
     }}>
       {/* Toolbar: timeframes · Indicators button · view mode */}
-      <div className="tm-chart-toolbar" style={{ display: "flex", alignItems: "center", marginBottom: 4, flexShrink: 0, minHeight: 34, paddingLeft: compact ? 10 : 0 }}>
-        {/* Compact mode (each Quad View tile is its own PriceHistoryChart
-            instance) — instrument picker + condensed Chart-TF/Supply-Demand/
-            Trend-Lines dropdowns instead of the full button rows below, so a
-            quarter-width tile still has every control, just collapsed. */}
-        {compact && (
-          <div className="tm-chart-toolbar-group" style={{ display: "flex", gap: 6, alignItems: "center", flexShrink: "var(--tm-toolbar-shrink, 0)" }}>
-            <InstrumentPicker pair={pair} onChange={(p) => onPairChange?.(p)} />
-            {/* Timeframe/Supply-Demand/Trend Lines are synced while locked
-                (see quadSyncEvents) — greyed out + non-interactive on the
-                non-primary tiles receiving that sync, since they're being
-                driven by the primary tile's toolbar instead. Instrument stays
-                independently editable either way (see InstrumentPicker above). */}
-            <div className="tm-chart-toolbar-group" style={{
-              display: "flex", gap: 6, alignItems: "center", flexShrink: "var(--tm-toolbar-shrink, 0)",
-              opacity: quadDisabled ? 0.35 : 1, pointerEvents: quadDisabled ? "none" : "auto",
-            }}>
-            <TfDropdown value={chartTf} options={["1W","1D","4H","1H","15M","5M","1M"] as const} onChange={setChartTf} />
-            <MultiTfDropdown
-              label="Supply / Demand"
-              options={["D", "4H", "1H", "15M", "5M"]}
-              active={{ D: showDailyZones, "4H": show4HZones, "1H": show1HZones, "15M": show15MZones, "5M": show5MZones }}
-              onToggle={(k) => {
-                if (k === "D") setShowDailyZones(v => !v);
-                else if (k === "4H") setShow4HZones(v => !v);
-                else if (k === "1H") setShow1HZones(v => !v);
-                else if (k === "15M") setShow15MZones(v => !v);
-                else if (k === "5M") setShow5MZones(v => !v);
-              }}
-            />
-            <MultiTfDropdown
-              label="Trend Lines"
-              options={["W", "D", "4H", "1H", "15M", "5M", "1M"]}
-              active={{ W: showWeeklyTrend, D: showDailyTrend, "4H": show4HTrend, "1H": show1HTrend, "15M": show15MTrend, "5M": show5MTrend, "1M": show1MTrend }}
-              onToggle={(k) => {
-                if (k === "W") setShowWeeklyTrend(v => !v);
-                else if (k === "D") setShowDailyTrend(v => !v);
-                else if (k === "4H") setShow4HTrend(v => !v);
-                else if (k === "1H") setShow1HTrend(v => !v);
-                else if (k === "15M") setShow15MTrend(v => !v);
-                else if (k === "5M") setShow5MTrend(v => !v);
-                else if (k === "1M") setShow1MTrend(v => !v);
-              }}
-              accentColor="#3b82f6"
-            />
-            </div>
-          </div>
-        )}
-        {!compact && (
-          <div style={{ display: "flex", gap: 3, alignItems: "center", flexShrink: 0 }}>
-            <span style={{
-              fontSize: 9, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.08em",
-              color: "var(--text-muted)", marginRight: 2, whiteSpace: "nowrap",
-            }}>
-              Chart
-            </span>
-            {(["1W","1D","4H","1H","15M","5M","1M"] as const).map(tf => (
-              <button key={tf} onClick={() => setChartTf(tf)} style={{
-                fontSize: 9, fontWeight: 700, padding: "4px 3px",
-                textTransform: "uppercase", letterSpacing: "0.08em",
-                background: chartTf === tf ? "var(--accent-dim)"    : "var(--bg-panel-alt)",
-                border:     chartTf === tf ? "1px solid var(--accent-border)" : "1px solid var(--border-medium)",
-                color:      chartTf === tf   ? "var(--accent-text)"   : "var(--text-secondary)",
-                borderRadius: 8, cursor: "pointer",
-              }}>{tf}</button>
-            ))}
-          </div>
-        )}
-        {!compact && <div style={{ width: 1, height: 18, background: "var(--border-medium)", flexShrink: 0, margin: "0 6px" }} />}
-        {!compact && (
-        <div className="tm-chart-toolbar-group" style={{ display: "flex", flexShrink: "var(--tm-toolbar-shrink, 0)" }}>
-          <div className="tm-chart-toolbar-group" style={{ display: "flex", gap: 6, alignItems: "center", flexShrink: "var(--tm-toolbar-shrink, 0)" }}>
-            <div ref={zoneSettingsGroupRef} style={{ display: "flex", gap: 3, alignItems: "center", flexShrink: 0 }} data-zone-settings-panel>
-              <span style={{
-                fontSize: 9, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.08em",
-                color: "var(--text-muted)", marginRight: 2, whiteSpace: "nowrap",
-              }}>
-                Supply / Demand
-              </span>
-              {([
-                ["D",   showDailyZones,  setShowDailyZones],
-                ["4H",  show4HZones,     setShow4HZones],
-                ["1H",  show1HZones,     setShow1HZones],
-                ["15M", show15MZones,    setShow15MZones],
-                ["5M",  show5MZones,     setShow5MZones],
-              ] as const).map(([label, active, setter]) => (
-                <button
-                  key={label}
-                  onClick={() => setter(v => !v)}
-                  onContextMenu={(e) => {
-                    e.preventDefault();
-                    const rect = e.currentTarget.getBoundingClientRect();
-                    setZoneSettingsPos({ top: rect.bottom + 6, left: rect.left });
-                    setShowZoneSettings(v => !v);
-                  }}
-                  title="Click to toggle, right-click for settings"
-                  style={{
-                    fontSize: 9, fontWeight: 700, padding: "4px 5px",
-                    textTransform: "uppercase", letterSpacing: "0.08em",
-                    background: active ? "var(--accent-dim)"    : "var(--bg-panel-alt)",
-                    border:     active ? "1px solid var(--accent-border)" : "1px solid var(--border-medium)",
-                    color:      active ? "var(--accent-text)"   : "var(--text-secondary)",
-                    borderRadius: 8, cursor: "pointer",
-                  }}>{label}</button>
-              ))}
-              {showZoneSettings && zoneSettingsPos && createPortal(
-                <div ref={zoneSettingsPopoverRef} style={{
-                  position: "fixed", ...viewportPopoverStyle(zoneSettingsPos, 220), zIndex: 1000,
-                  background: "var(--bg-panel)", border: "1px solid var(--border-medium)",
-                  borderRadius: 10, padding: "10px 12px", width: 220,
-                  boxShadow: "0 8px 24px rgba(0,0,0,0.45)",
-                }}>
-                  <div style={{ fontSize: 9, fontWeight: 700, textTransform: "uppercase",
-                    letterSpacing: "0.08em", color: "var(--text-muted)", marginBottom: 6 }}>
-                    Settings:
+      <div className="tm-chart-toolbar" style={{ display: "flex", alignItems: "center", marginBottom: 4, flexShrink: 0, minHeight: 34, paddingLeft: compact ? 5 : 0 }}>
+        {compact && <InstrumentPicker pair={pair} onChange={(p) => onPairChange?.(p)} />}
+        {/* Locked Quad View follows the primary tile. Pair selection remains independent. */}
+        <div className="tm-chart-controls" inert={quadDisabled} style={{ opacity: quadDisabled ? 0.35 : 1 }}>
+          <div className="tm-chart-toolbar-group">
+            <OverlayMenu label="Chart" shortLabel="TF" selected={[chartTf]} disabled={quadDisabled}>
+              {dismiss => (
+                <>
+                  <div className="tm-overlay-heading">Chart timeframe</div>
+                  <div className="tm-chart-intervals">
+                    {CHART_TFS.map(tf => (
+                      <button key={tf} aria-pressed={chartTf === tf} onClick={() => {
+                        setChartTf(tf);
+                        dismiss();
+                      }}>{tf}</button>
+                    ))}
                   </div>
-                  <button
-                    onClick={() => setShowTappedZone(v => !v)}
-                    style={{
-                      fontSize: 9, fontWeight: 700, padding: "4px 6px", width: "100%",
-                      textTransform: "uppercase", letterSpacing: "0.06em",
-                      background: showTappedZone ? "var(--accent-dim)" : "var(--bg-panel-alt)",
-                      border:     showTappedZone ? "1px solid var(--accent-border)" : "1px solid var(--border-medium)",
-                      color:      showTappedZone ? "var(--accent-text)" : "var(--text-secondary)",
-                      borderRadius: 6, cursor: "pointer",
-                    }}
-                  >
-                    Show Most Recently Tapped Zone
-                  </button>
-                  <div style={{
-                    display: "flex", alignItems: "center", justifyContent: "space-between",
-                    marginTop: 10, paddingTop: 8, borderTop: "1px solid var(--border-subtle)",
-                  }}>
-                    <span style={{ fontSize: 11, color: "var(--text-secondary)" }}>Fade over (candles)</span>
-                    <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                      <button
-                        onClick={() => setTapFadeCandles(n => Math.max(1, n - 1))}
-                        style={{
-                          width: 18, height: 18, borderRadius: 4, cursor: "pointer",
-                          background: "var(--bg-panel-alt)", border: "1px solid var(--border-medium)",
-                          color: "var(--text-secondary)", fontSize: 11, lineHeight: 1,
-                        }}
-                      >−</button>
-                      <span style={{ fontSize: 11, fontWeight: 700, color: "var(--text-primary)", width: 18, textAlign: "center" }}>
-                        {tapFadeCandles}
-                      </span>
-                      <button
-                        onClick={() => setTapFadeCandles(n => Math.min(50, n + 1))}
-                        style={{
-                          width: 18, height: 18, borderRadius: 4, cursor: "pointer",
-                          background: "var(--bg-panel-alt)", border: "1px solid var(--border-medium)",
-                          color: "var(--text-secondary)", fontSize: 11, lineHeight: 1,
-                        }}
-                      >+</button>
-                    </div>
-                  </div>
-                </div>,
-                document.body
+                </>
               )}
-            </div>
-            <div style={{ width: 1, height: 18, background: "var(--border-medium)", flexShrink: 0 }} />
-            <div ref={trendSettingsGroupRef} style={{ display: "flex", gap: 3, alignItems: "center", flexShrink: 0 }} data-trend-settings-panel>
-              <span style={{
-                fontSize: 9, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.08em",
-                color: "var(--text-muted)", marginRight: 2, whiteSpace: "nowrap",
-              }}>
-                Trend Lines
-              </span>
-              {([
-                ["W",  showWeeklyTrend, setShowWeeklyTrend],
-                ["D",  showDailyTrend,  setShowDailyTrend],
-                ["4H", show4HTrend,     setShow4HTrend],
-                ["1H", show1HTrend,     setShow1HTrend],
-                ["15M", show15MTrend,   setShow15MTrend],
-                ["5M", show5MTrend,     setShow5MTrend],
-                ["1M", show1MTrend,     setShow1MTrend],
-              ] as const).map(([label, active, setter]) => (
-                <button
-                  key={label}
-                  onClick={() => setter(v => !v)}
-                  onContextMenu={(e) => {
-                    e.preventDefault();
-                    const rect = e.currentTarget.getBoundingClientRect();
-                    setTrendSettingsPos({ top: rect.bottom + 6, left: rect.left });
-                    setShowTrendSettings(v => !v);
-                  }}
-                  title="Click to toggle, right-click for settings"
-                  style={{
-                    fontSize: 9, fontWeight: 700, padding: "4px 5px",
-                    textTransform: "uppercase", letterSpacing: "0.08em",
-                    background: active ? "rgba(59,130,246,0.16)" : "var(--bg-panel-alt)",
-                    border:     active ? "1px solid #3b82f6" : "1px solid var(--border-medium)",
-                    color:      active ? "#3b82f6" : "var(--text-secondary)",
-                    borderRadius: 8, cursor: "pointer",
-                  }}>{label}</button>
-              ))}
-              {showTrendSettings && trendSettingsPos && createPortal(
-                <div ref={trendSettingsPopoverRef} style={{
-                  position: "fixed", ...viewportPopoverStyle(trendSettingsPos, 220), zIndex: 1000,
-                  background: "var(--bg-panel)", border: "1px solid var(--border-medium)",
-                  borderRadius: 10, padding: "10px 12px", minWidth: 190,
-                  boxShadow: "0 8px 24px rgba(0,0,0,0.45)",
-                }}>
-                  <div style={{ fontSize: 9, fontWeight: 800, textTransform: "uppercase",
-                    letterSpacing: "0.1em", color: "var(--text-muted)", marginBottom: 8 }}>
-                    Trendlines per timeframe
+            </OverlayMenu>
+            <OverlayMenu label="Supply / Demand" shortLabel="S/D" disabled={quadDisabled}
+              selected={zoneOptions.filter(([, active]) => active).map(([tf]) => tf)}>
+              <div className="tm-overlay-heading">Supply / Demand</div>
+              <div className="tm-zone-intervals">
+                {zoneOptions.map(([tf, active, setter]) => (
+                  <button key={tf} aria-pressed={active} onClick={() => setter(v => !v)}>{tf}</button>
+                ))}
+              </div>
+              <button className="tm-tapped-zone" aria-pressed={showTappedZone} onClick={() => setShowTappedZone(v => !v)}>
+                Show most recently tapped zone
+                <span className="tm-zone-switch" />
+              </button>
+              <div className="tm-zone-fade">
+                Fade over (candles)
+                <OverlayStepper label="fade candles" value={tapFadeCandles} min={1} max={50} onChange={setTapFadeCandles} />
+              </div>
+            </OverlayMenu>
+            <OverlayMenu label="Trend Lines" shortLabel="Lines" disabled={quadDisabled}
+              selected={trendOptions.filter(([, , active]) => active).map(([, tf]) => tf)}>
+              <div className="tm-trend-row tm-overlay-heading">
+                <span>Timeframe</span><span>Lines</span><span>Color</span>
+              </div>
+              {trendOptions.map(([key, tf, active, setter]) => (
+                <div key={key}>
+                  <div className="tm-trend-row">
+                    <button className="tm-trend-interval" aria-pressed={active} onClick={() => setter(v => !v)}>{tf}</button>
+                    <OverlayStepper label={tf + " trend lines"} value={trendCounts[key]} min={0} max={10}
+                      onChange={value => setTrendCounts(c => ({ ...c, [key]: value }))} />
+                    <button className="tm-trend-color" title={"Change " + tf + " color"} aria-expanded={openTrendColorKey === key}
+                      style={{ background: trendColors[key] }} onClick={() => setOpenTrendColorKey(k => k === key ? null : key)} />
                   </div>
-                  {([
-                    ["W",   "Weekly"] as const,
-                    ["D",   "Daily"]  as const,
-                    ["H4",  "4H"]     as const,
-                    ["H1",  "1H"]     as const,
-                    ["M15", "15M"]    as const,
-                    ["M5",  "5M"]     as const,
-                    ["M1",  "1M"]     as const,
-                  ]).map(([key, label]) => (
-                    <div key={key} style={{ padding: "4px 0", borderBottom: "1px solid var(--border-medium)" }}>
-                      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-                        <span style={{ fontSize: 11, color: "var(--text-secondary)" }}>{label}</span>
-                        <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                          <button
-                            onClick={() => setTrendCounts(c => ({ ...c, [key]: Math.max(0, c[key] - 1) }))}
-                            style={{
-                              width: 18, height: 18, borderRadius: 4, cursor: "pointer",
-                              background: "var(--bg-panel-alt)", border: "1px solid var(--border-medium)",
-                              color: "var(--text-secondary)", fontSize: 11, lineHeight: 1,
-                            }}
-                          >−</button>
-                          <span style={{ fontSize: 11, fontWeight: 700, color: "var(--text-primary)", width: 14, textAlign: "center" }}>
-                            {trendCounts[key]}
-                          </span>
-                          <button
-                            onClick={() => setTrendCounts(c => ({ ...c, [key]: Math.min(10, c[key] + 1) }))}
-                            style={{
-                              width: 18, height: 18, borderRadius: 4, cursor: "pointer",
-                              background: "var(--bg-panel-alt)", border: "1px solid var(--border-medium)",
-                              color: "var(--text-secondary)", fontSize: 11, lineHeight: 1,
-                            }}
-                          >+</button>
-                          <button
-                            onClick={() => setOpenTrendColorKey(k => k === key ? null : key)}
-                            title="Change color"
-                            style={{
-                              width: 14, height: 14, borderRadius: "50%", cursor: "pointer", padding: 0, marginLeft: 2,
-                              background: trendColors[key],
-                              border: openTrendColorKey === key ? "2px solid var(--text-primary)" : "1px solid var(--border-medium)",
-                            }}
-                          />
-                        </div>
-                      </div>
-                      {openTrendColorKey === key && (
-                        <div style={{ display: "flex", gap: 4, marginTop: 4 }}>
-                          {TRENDLINE_COLOR_PRESETS.map(c => (
-                            <button
-                              key={c}
-                              onClick={() => { setTrendColors(prev => ({ ...prev, [key]: c })); setOpenTrendColorKey(null); }}
-                              title={c}
-                              style={{
-                                width: 14, height: 14, borderRadius: "50%", cursor: "pointer",
-                                background: c, padding: 0,
-                                border: trendColors[key] === c ? "2px solid var(--text-primary)" : "1px solid var(--border-medium)",
-                              }}
-                            />
-                          ))}
-                        </div>
-                      )}
+                  {openTrendColorKey === key && (
+                    <div className="tm-trend-presets">
+                      {TRENDLINE_COLOR_PRESETS.map(color => (
+                        <button key={color} className="tm-trend-color" title={color} aria-pressed={trendColors[key] === color}
+                          style={{ background: color }} onClick={() => {
+                            setTrendColors(prev => ({ ...prev, [key]: color }));
+                            setOpenTrendColorKey(null);
+                          }} />
+                      ))}
                     </div>
-                  ))}
-                </div>,
-                document.body
-              )}
-            </div>
+                  )}
+                </div>
+              ))}
+            </OverlayMenu>
           </div>
-        </div>
-        )}
-        <div style={{ width: 1, height: 18, background: "var(--border-medium)", flexShrink: 0, margin: "0 6px" }} />
-        {/* Reversal through Candles — all synced while Quad View is locked;
-            greyed out + non-interactive on non-primary tiles receiving that
-            sync (see quadDisabled / quadSyncEvents). */}
-        <div className="tm-chart-toolbar-group" style={{
-          display: "flex", gap: 5, alignItems: "center", flexShrink: "var(--tm-toolbar-shrink, 0)",
-          opacity: quadDisabled ? 0.35 : 1, pointerEvents: quadDisabled ? "none" : "auto",
-        }}>
+          <div className="tm-chart-separator" />
+          <div className="tm-chart-toolbar-group tm-chart-tools">
           {/* Reversal Candles toggle — right-click for settings */}
           <button
-            ref={reversalBtnRef}
+            ref={reversalBtnRef} className="tm-chart-toggle" aria-label="Reversal" data-short="Rev"
             onClick={() => toggleInd("reversal")}
             onContextMenu={(e) => {
               e.preventDefault();
@@ -6362,17 +6146,15 @@ function PriceHistoryChart({
               if (rect) setReversalSettingsPos({ top: rect.bottom + 6, left: rect.left });
               setShowReversalSettings(v => !v);
             }}
-            title="Click to toggle, right-click for settings"
+            title="Reversal · Click to toggle, right-click for settings"
             style={{
-              fontSize: 9, fontWeight: 700, padding: "4px 5px",
-              textTransform: "uppercase", letterSpacing: "0.08em",
               background: activeInds.has("reversal") ? "var(--accent-dim)"    : "var(--bg-panel-alt)",
               border:     activeInds.has("reversal") ? "1px solid var(--accent-border)" : "1px solid var(--border-medium)",
               color:      activeInds.has("reversal") ? "var(--accent-text)"   : "var(--text-secondary)",
               borderRadius: 8, cursor: "pointer",
             }}
           >
-            Reversal
+            <span>Reversal</span><ArrowDownUp size={12} />
           </button>
           {showReversalSettings && reversalSettingsPos && createPortal(
             <div ref={reversalSettingsPopoverRef} style={{
@@ -6553,7 +6335,7 @@ function PriceHistoryChart({
               Click toggles the feature on/off; right-click opens the settings
               popover to pick which session opens (Tokyo/London/NY/9:30) draw. */}
           <button
-            ref={orbBtnRef}
+            ref={orbBtnRef} className="tm-chart-toggle" aria-label="ORB"
             onClick={() => toggleInd("session8am")}
             onContextMenu={(e) => {
               e.preventDefault();
@@ -6561,17 +6343,15 @@ function PriceHistoryChart({
               if (rect) setOrbSettingsPos({ top: rect.bottom + 6, left: rect.left });
               setShowOrbSettings(v => !v);
             }}
-            title="Click to toggle, right-click for settings"
+            title="ORB · Click to toggle, right-click for settings"
             style={{
-              fontSize: 9, fontWeight: 700, padding: "4px 5px",
-              textTransform: "uppercase", letterSpacing: "0.08em",
               background: activeInds.has("session8am") ? "var(--accent-dim)"    : "var(--bg-panel-alt)",
               border:     activeInds.has("session8am") ? "1px solid var(--accent-border)" : "1px solid var(--border-medium)",
               color:      activeInds.has("session8am") ? "var(--accent-text)"   : "var(--text-secondary)",
               borderRadius: 8, cursor: "pointer",
             }}
           >
-            ORB
+            <span>ORB</span><ArrowUpFromLine size={12} />
           </button>
           {showOrbSettings && orbSettingsPos && createPortal(
             <div ref={orbSettingsPopoverRef} style={{
@@ -6611,7 +6391,7 @@ function PriceHistoryChart({
           {/* Sessions button — right-click for settings */}
           <div style={{ position: "relative", display: "flex", gap: 3, alignItems: "center" }} data-sessions-panel>
             <button
-              ref={sessionSettingsBtnRef}
+              ref={sessionSettingsBtnRef} className="tm-chart-toggle" aria-label="Sessions" data-short="Sess"
               onClick={() => setShowSessions(v => !v)}
               onContextMenu={(e) => {
                 e.preventDefault();
@@ -6619,17 +6399,15 @@ function PriceHistoryChart({
                 if (rect) setSessionSettingsPos({ top: rect.bottom + 6, left: rect.left });
                 setShowSessionSettings(v => !v);
               }}
-              title="Click to toggle, right-click for settings"
+              title="Sessions · Click to toggle, right-click for settings"
               style={{
-                fontSize: 9, fontWeight: 700, padding: "4px 5px",
-                textTransform: "uppercase", letterSpacing: "0.08em",
                 background: showSessions ? "var(--accent-dim)"    : "var(--bg-panel-alt)",
                 border:     showSessions ? "1px solid var(--accent-border)" : "1px solid var(--border-medium)",
                 color:      showSessions ? "var(--accent-text)"   : "var(--text-secondary)",
                 borderRadius: 8, cursor: "pointer",
               }}
             >
-              Sessions
+              <span>Sessions</span><Clock3 size={12} />
             </button>
             {showSessionSettings && sessionSettingsPos && createPortal(
               <div ref={sessionSettingsPopoverRef} style={{
@@ -6691,7 +6469,7 @@ function PriceHistoryChart({
           </div>
           {/* Pivots toggle — right-click for settings, same pattern as Reversal */}
           <button
-            ref={pivotBtnRef}
+            ref={pivotBtnRef} className="tm-chart-toggle" aria-label="Pivots" data-short="Piv"
             onClick={() => toggleInd("pivots")}
             onContextMenu={(e) => {
               e.preventDefault();
@@ -6699,17 +6477,15 @@ function PriceHistoryChart({
               if (rect) setPivotSettingsPos({ top: rect.bottom + 6, left: rect.left });
               setShowPivotSettings(v => !v);
             }}
-            title="Click to toggle, right-click for settings"
+            title="Pivots · Click to toggle, right-click for settings"
             style={{
-              fontSize: 9, fontWeight: 700, padding: "4px 5px",
-              textTransform: "uppercase", letterSpacing: "0.08em",
               background: activeInds.has("pivots") ? "var(--accent-dim)"    : "var(--bg-panel-alt)",
               border:     activeInds.has("pivots") ? "1px solid var(--accent-border)" : "1px solid var(--border-medium)",
               color:      activeInds.has("pivots") ? "var(--accent-text)"   : "var(--text-secondary)",
               borderRadius: 8, cursor: "pointer",
             }}
           >
-            Pivots
+            <span>Pivots</span><SeparatorHorizontal size={12} />
           </button>
           {showPivotSettings && pivotSettingsPos && createPortal(
             <div ref={pivotSettingsPopoverRef} style={{
@@ -6748,7 +6524,7 @@ function PriceHistoryChart({
           )}
           {/* News toggle — right-click for settings, same pattern as Reversal/Pivots */}
           <button
-            ref={newsBtnRef}
+            ref={newsBtnRef} className="tm-chart-toggle" aria-label="News"
             onClick={() => setShowNews(v => !v)}
             onContextMenu={(e) => {
               e.preventDefault();
@@ -6756,17 +6532,15 @@ function PriceHistoryChart({
               if (rect) setNewsSettingsPos({ top: rect.bottom + 6, left: rect.left });
               setShowNewsSettings(v => !v);
             }}
-            title="Click to toggle, right-click for settings"
+            title="News · Click to toggle, right-click for settings"
             style={{
-              fontSize: 9, fontWeight: 700, padding: "4px 5px",
-              textTransform: "uppercase", letterSpacing: "0.08em",
               background: showNews ? "var(--accent-dim)"    : "var(--bg-panel-alt)",
               border:     showNews ? "1px solid var(--accent-border)" : "1px solid var(--border-medium)",
               color:      showNews ? "var(--accent-text)"   : "var(--text-secondary)",
               borderRadius: 8, cursor: "pointer",
             }}
           >
-            News
+            <span>News</span><Newspaper size={12} />
           </button>
           {showNewsSettings && newsSettingsPos && createPortal(
             <div ref={newsSettingsPopoverRef} style={{
@@ -6873,22 +6647,20 @@ function PriceHistoryChart({
               being clipped by the toolbar's small scroll container. */}
           <div style={{ position: "relative", display: "flex", alignItems: "center" }}>
             <button
-              ref={indBtnRef}
+              ref={indBtnRef} title="Indicators" className="tm-chart-toggle" aria-label="Indicators" data-short="Ind"
               onClick={() => {
                 const rect = indBtnRef.current?.getBoundingClientRect();
                 if (rect) setIndPanelPos({ top: rect.bottom + 6, left: rect.left });
                 setShowIndPanel(v => !v);
               }}
               style={{
-                fontSize: 9, fontWeight: 700, padding: "4px 5px",
-                textTransform: "uppercase", letterSpacing: "0.08em",
                 background: anyActive ? "var(--accent-dim)"    : "var(--bg-panel-alt)",
                 border:     anyActive ? "1px solid var(--accent-border)" : "1px solid var(--border-medium)",
                 color:      anyActive ? "var(--accent-text)"   : "var(--text-secondary)",
                 borderRadius: 8, cursor: "pointer",
               }}
             >
-              Indicators
+              <span>Indicators</span><ChartNoAxesCombined size={12} />
             </button>
             {showIndPanel && indPanelPos && createPortal(
               <div ref={indPanelPopoverRef} style={{
@@ -6904,7 +6676,7 @@ function PriceHistoryChart({
                 {IND_DEFS.filter(d => d.key !== "vwap" || VWAP_TIMEFRAMES.has(chartTf)).map(({ key, label, color }) => {
                   const on = activeInds.has(key);
                   return (
-                    <button key={key} onClick={() => toggleInd(key)} style={{
+                    <button key={key} aria-pressed={on} onClick={() => toggleInd(key)} style={{
                       width: "100%", display: "flex", alignItems: "center", gap: 10,
                       padding: "7px 12px", background: "none", border: "none",
                       cursor: "pointer", textAlign: "left",
@@ -6933,7 +6705,7 @@ function PriceHistoryChart({
           </div>
           {/* View mode toggle — right-click for candle color settings */}
           <button
-            ref={viewModeBtnRef}
+            ref={viewModeBtnRef} className="tm-chart-toggle" aria-label={viewMode} data-short={viewMode === "candles" ? "Cndl" : "Line"}
             onClick={() => setViewMode(v => v === "candles" ? "line" : "candles")}
             onContextMenu={(e) => {
               e.preventDefault();
@@ -6943,12 +6715,12 @@ function PriceHistoryChart({
             }}
             title="Click to toggle candles/line, right-click for settings"
             style={{
-              fontSize: 9, fontWeight: 700, padding: "4px 5px",
-              textTransform: "uppercase", letterSpacing: "0.08em",
               background: "var(--bg-panel-alt)", border: "1px solid var(--border-medium)",
               borderRadius: 8, color: "var(--text-secondary)", cursor: "pointer",
             }}
-          >{viewMode}</button>
+          >
+            <span>{viewMode}</span>{viewMode === "candles" ? <ChartCandlestick size={12} /> : <ChartLine size={12} />}
+          </button>
           {showCandleSettings && candleSettingsPos && createPortal(
             <div ref={candleSettingsPopoverRef} style={{
               position: "fixed", ...viewportPopoverStyle(candleSettingsPos, 200), zIndex: 1000,
@@ -6990,6 +6762,7 @@ function PriceHistoryChart({
           )}
           {showSnapshotPicker && snapshotPos && createPortal(
             <div ref={snapshotPopoverRef} style={{
+              visibility: useWebKitSnapshot && snapshotBusy ? "hidden" : "visible",
               position: "fixed", ...viewportPopoverStyle(snapshotPos, 260), zIndex: 1000,
               background: "var(--bg-panel)", border: "1px solid var(--border-medium)",
               borderRadius: 10, padding: "10px 12px", width: 260,
@@ -7006,7 +6779,7 @@ function PriceHistoryChart({
                   fontSize: 11, color: "var(--text-muted)", marginBottom: 10,
                   background: "var(--bg-panel-alt)", borderRadius: 6,
                 }}>
-                  Capturing…
+                  {snapshotFailed ? "Capture failed. Click the camera to retry." : "Capturing…"}
                 </div>
               )}
 
@@ -7100,9 +6873,10 @@ function PriceHistoryChart({
             </div>,
             document.body
           )}
+          </div>
         </div>
         {rightOfChartCollapsed && (
-          <div style={{ display: "flex", alignItems: "center", gap: 10, flexShrink: 0, marginLeft: "auto", marginRight: 30, paddingLeft: 10, borderLeft: "1px solid var(--border-medium)" }}>
+          <div className="tm-chart-quote">
             <span style={{ fontSize: 20, lineHeight: 1, fontWeight: 800, color: "#ffffff", letterSpacing: "-0.01em", whiteSpace: "nowrap" }}>
               {pair}
             </span>
@@ -7123,11 +6897,10 @@ function PriceHistoryChart({
             })()}
           </div>
         )}
-        {/* Snapshot + master collapse/expand — stay in the toolbar row (so
+        {/* Alerts, Snapshot and view controls stay in the toolbar row (so
             they're never over the candles/data), pinned to its right edge,
             which sits directly above the chart's price scale below. */}
-        <div className="tm-chart-primary-actions" style={{ display: "flex", alignItems: "center", gap: 5, flexShrink: 0, marginLeft: rightOfChartCollapsed ? 0 : "auto" }}>
-          <div style={{ width: 1, height: 18, background: "var(--border-medium)", flexShrink: 0 }} />
+        <div className="tm-chart-primary-actions" style={{ display: "flex", alignItems: "center", gap: "var(--tm-action-gap, 5px)", flexShrink: 0, marginLeft: rightOfChartCollapsed ? 0 : "auto" }}>
           {/* Quad View lock — this tile's toolbar (timeframe, overlays, view
               mode, candle colors) drives the other 3 while locked; only
               shown on the primary tile, and only in Quad View. */}
@@ -7146,7 +6919,17 @@ function PriceHistoryChart({
               {quadLocked ? <Lock size={12} /> : <Unlock size={12} />}
             </button>
           )}
-          {showSnapshotAndExpand && snapshotButton}
+          {showSnapshotAndExpand && (
+            <>
+              <button type="button" className="tm-alerts-trigger" data-active={hasActiveAlerts}
+                aria-label={hasActiveAlerts ? `Alerts for ${pair}, monitoring active` : "Alerts"} aria-haspopup="dialog"
+                title={`Alerts for ${pair}`} onClick={() => onOpenAlerts(pair)}>
+                <Bell size={13} aria-hidden />
+              </button>
+              <div className="tm-chart-separator" aria-hidden />
+              {snapshotButton}
+            </>
+          )}
           {/* Quad View toggle — 2x2 grid of 4 independent charts, each with
               its own instrument, timeframe, and full toolbar (this same
               component, rendered 4x with compact=true by the page). Shown
@@ -7168,11 +6951,6 @@ function PriceHistoryChart({
               <LayoutGrid size={12} />
             </button>
           )}
-          {/* Quad View already forces every panel around the chart hidden
-              (see effectiveAisRowCollapsed etc. in the page component) and
-              manages its own collapse behavior on entry, so this button —
-              redundant there, and previously a source of layout bugs when
-              clicked mid-Quad-View — is only shown outside Quad View. */}
           {!quadView && masterCollapseButton}
         </div>
       </div>
@@ -7343,9 +7121,9 @@ function PriceHistoryChart({
           document.body
         )}
         <div style={{ position: "relative", flex: 1, minWidth: 0 }}>
-        {tfLoading && (
+        {!tfRows.length && (
           <div style={{ position: "absolute", inset: 0, display: "flex", alignItems: "center", justifyContent: "center", zIndex: 10, pointerEvents: "none" }}>
-            <span style={{ fontSize: 11, color: "var(--text-muted)", letterSpacing: "0.05em" }}>Loading…</span>
+            <span style={{ fontSize: 11, color: "var(--text-muted)", letterSpacing: "0.05em" }}>{tfLoading ? "Loading…" : "Chart unavailable. Retrying…"}</span>
           </div>
         )}
         {viewMode === "candles" && tfRows.length > 0 && (() => {
@@ -7376,7 +7154,7 @@ function PriceHistoryChart({
             position: "absolute", top: 24, left: 12, zIndex: 5, pointerEvents: "none",
             display: "flex", flexDirection: "column", gap: 2, maxWidth: "70%",
           }}>
-            {IND_DEFS.filter(d => activeInds.has(d.key)).map(({ key, label, color }) => (
+            {IND_DEFS.filter(d => d.key !== "rsi14" && activeInds.has(d.key)).map(({ key, label, color }) => (
               <span key={key} style={{
                 fontSize: 10, fontWeight: 600, color, letterSpacing: "0.02em",
                 textShadow: "0 1px 2px rgba(0,0,0,0.6)",
@@ -7386,7 +7164,7 @@ function PriceHistoryChart({
             ))}
           </div>
         )}
-        <div ref={containerRef} style={{ height: (expandHeight || compact) ? "100%" : `var(--tm-chart-height, ${480 + heightBoost}px)`, opacity: tfLoading ? 0.3 : 1 }} />
+        <div ref={containerRef} style={{ height: (expandHeight || compact) ? "100%" : CHART_HEIGHT, visibility: tfRows.length ? "visible" : "hidden" }} />
         </div>
       </div>
     </div>
@@ -7578,9 +7356,8 @@ function MacdPanelBodyImpl({ pair, indicatorTf, expanded }: { pair: string; indi
       }))))
       .catch(() => {})
       .finally(() => { if (!cancelled) setLoading(false); });
-    load();
-    const id = setInterval(load, 60_000);
-    return () => { cancelled = true; clearInterval(id); };
+    const unsubscribe = watchIndicatorPanel(load);
+    return () => { cancelled = true; unsubscribe(); };
   }, [pair, indicatorTf]);
 
   const rows = liveRows;
@@ -7833,6 +7610,12 @@ function RsiTooltip({ active, payload }: { active?: boolean; payload?: Array<{ n
   );
 }
 
+function RsiBands() {
+  return RSI_STYLE.bands.map(([low, high, fill]) => (
+    <ReferenceArea key={low} y1={low} y2={high} fill={fill} fillOpacity={1} ifOverflow="hidden" />
+  ));
+}
+
 function RsiPanelBodyImpl({ pair, indicatorTf, expanded }: { pair: string; indicatorTf: string; expanded?: boolean }) {
   const [liveRows, setLiveRows] = useState<{ date: string; rsi9: number; stochRsiK: number; stochRsiD: number }[]>([]);
   const [loading,  setLoading]  = useState(false);
@@ -7853,9 +7636,8 @@ function RsiPanelBodyImpl({ pair, indicatorTf, expanded }: { pair: string; indic
       }))))
       .catch(() => {})
       .finally(() => { if (!cancelled) setLoading(false); });
-    load();
-    const id = setInterval(load, 60_000);
-    return () => { cancelled = true; clearInterval(id); };
+    const unsubscribe = watchIndicatorPanel(load);
+    return () => { cancelled = true; unsubscribe(); };
   }, [pair, indicatorTf]);
 
   const rows = liveRows;
@@ -7941,13 +7723,16 @@ function RsiPanelBodyImpl({ pair, indicatorTf, expanded }: { pair: string; indic
               axisLine={false}
               width={yAxisWidth}
               domain={[0, 100]}
-              ticks={[20, 30, 50, 70, 80]}
+              ticks={[20, 30, 40, 50, 60, 70, 80]}
+              interval={0}
               tickFormatter={v => v.toFixed(0)}
             />
-            <ReferenceArea y1={30} y2={70} fill="rgba(255,255,255,0.045)" ifOverflow="hidden" />
+            <RsiBands />
             <ReferenceLine y={80} stroke="rgba(255,255,255,0.12)" strokeWidth={1} strokeDasharray="2 4" />
             <ReferenceLine y={70} stroke="rgba(255,255,255,0.20)" strokeWidth={1} />
+            <ReferenceLine y={60} stroke="rgba(255,255,255,0.20)" strokeWidth={1} />
             <ReferenceLine y={50} stroke="rgba(255,255,255,0.13)" strokeWidth={1} strokeDasharray="3 3" />
+            <ReferenceLine y={40} stroke="rgba(255,255,255,0.20)" strokeWidth={1} />
             <ReferenceLine y={30} stroke="rgba(255,255,255,0.20)" strokeWidth={1} />
             <ReferenceLine y={20} stroke="rgba(255,255,255,0.12)" strokeWidth={1} strokeDasharray="2 4" />
             <Tooltip content={<RsiTooltip />} cursor={{ stroke: "rgba(255,255,255,0.35)", strokeWidth: 1 }} position={{ x: 60, y: 10 }} />
@@ -8109,9 +7894,8 @@ function Rsi14PanelBodyImpl({ pair, indicatorTf, expanded }: { pair: string; ind
       }))))
       .catch(() => {})
       .finally(() => { if (!cancelled) setLoading(false); });
-    load();
-    const id = setInterval(load, 60_000);
-    return () => { cancelled = true; clearInterval(id); };
+    const unsubscribe = watchIndicatorPanel(load);
+    return () => { cancelled = true; unsubscribe(); };
   }, [pair, indicatorTf]);
 
   const rows = liveRows;
@@ -8198,17 +7982,20 @@ function Rsi14PanelBodyImpl({ pair, indicatorTf, expanded }: { pair: string; ind
               tickLine={false}
               axisLine={false}
               width={yAxisWidth}
-              domain={[20, 80]}
-              ticks={[30, 50, 70]}
+              domain={[...RSI_STYLE.domain]}
+              ticks={[...RSI_STYLE.levels]}
+              interval={0}
               tickFormatter={v => v.toFixed(0)}
             />
-            <ReferenceArea y1={30} y2={70} fill="rgba(255,255,255,0.045)" ifOverflow="hidden" />
-            <ReferenceLine y={70} stroke="rgba(255,255,255,0.20)" strokeWidth={1} />
-            <ReferenceLine y={50} stroke="rgba(255,255,255,0.13)" strokeWidth={1} strokeDasharray="3 3" />
-            <ReferenceLine y={30} stroke="rgba(255,255,255,0.20)" strokeWidth={1} />
+            <RsiBands />
+            <ReferenceLine y={70} stroke={RSI_STYLE.guide} strokeWidth={1} />
+            <ReferenceLine y={60} stroke={RSI_STYLE.guide} strokeWidth={1} />
+            <ReferenceLine y={50} stroke={RSI_STYLE.midline} strokeWidth={1} strokeDasharray="3 3" />
+            <ReferenceLine y={40} stroke={RSI_STYLE.guide} strokeWidth={1} />
+            <ReferenceLine y={30} stroke={RSI_STYLE.guide} strokeWidth={1} />
             <Tooltip content={<Rsi14Tooltip />} cursor={{ stroke: "rgba(255,255,255,0.35)", strokeWidth: 1 }} position={{ x: 60, y: 10 }} />
-            {showRsi14 && <Line dataKey="rsi14" name="RSI(14)" type="monotone" dot={false} strokeWidth={expanded ? 2 : 1.5} stroke="#60a5fa" isAnimationActive={false} />}
-            {showTrend && <Line dataKey="trend" name="Trend"   type="monotone" dot={false} strokeWidth={expanded ? 1.5 : 1} stroke="#f59e0b" strokeDasharray="4 2" isAnimationActive={false} />}
+            {showRsi14 && <Line dataKey="rsi14" name="RSI(14)" type="monotone" dot={false} strokeWidth={expanded ? 2 : 1.5} stroke={RSI_COLOR} isAnimationActive={false} />}
+            {showTrend && <Line dataKey="trend" name="Trend"   type="monotone" dot={false} strokeWidth={expanded ? 1.5 : 1} stroke={RSI_STYLE.trend} strokeDasharray="4 2" isAnimationActive={false} />}
           </ComposedChart>
         </ResponsiveContainer>
       </div>
@@ -8616,9 +8403,8 @@ function MaPanelBodyImpl({ pair, indicatorTf, expanded }: { pair: string; indica
       }))))
       .catch(() => {})
       .finally(() => { if (!cancelled) setLoading(false); });
-    load();
-    const id = setInterval(load, 60_000);
-    return () => { cancelled = true; clearInterval(id); };
+    const unsubscribe = watchIndicatorPanel(load);
+    return () => { cancelled = true; unsubscribe(); };
   }, [pair, indicatorTf]);
 
   const rows = liveRows;
@@ -8897,9 +8683,8 @@ function AdxPanelBodyImpl({ pair, indicatorTf, expanded }: { pair: string; indic
       }))))
       .catch(() => {})
       .finally(() => { if (!cancelled) setLoading(false); });
-    load();
-    const id = setInterval(load, 60_000);
-    return () => { cancelled = true; clearInterval(id); };
+    const unsubscribe = watchIndicatorPanel(load);
+    return () => { cancelled = true; unsubscribe(); };
   }, [pair, indicatorTf]);
 
   const rows = liveRows;
@@ -9616,8 +9401,7 @@ function buildAvgPriceAnalysis(rows: AvgPriceRow[]): { headline: string; bullets
   const idx  = rows.length - 1;
   const cur  = rows[idx];
 
-  const typical   = (r: AvgPriceRow) => (r.high + r.low + r.close) / 3;
-  const avgPrice5 = rows.slice(-5).reduce((s, r) => s + typical(r), 0) / 5;
+  const avgPrice5 = averagePrice5(rows);
   const deltas    = rows.slice(-5).map((r, i, a) => i === 0 ? 0 : (r.close - a[i - 1].close) * 10000);
   const avgDelta  = deltas.slice(1).reduce((s, d) => s + d, 0) / 4;
   const aboveAvg  = cur.close > avgPrice5;
@@ -9655,7 +9439,7 @@ function buildRocAnalysis(rows: RocRow[]): { headline: string; bullets: string[]
   const idx  = rows.length - 1;
   const cur  = rows[idx];
 
-  const roc5     = idx >= 5 ? ((cur.close - rows[idx - 5].close) / rows[idx - 5].close) * 100 : 0;
+  const roc5     = idx >= 5 ? changePercent(cur.close, rows[idx - 5].close) : 0;
   const rocSign  = roc5 >= 0 ? "+" : "";
   const recent20 = rows.slice(-20);
   const maxRoc   = Math.max(...recent20.map((r, i, a) => i < 5 ? 0 : Math.abs((r.close - a[i - 5].close) / a[i - 5].close * 100)));
@@ -9709,9 +9493,8 @@ function AvgPricePanelBodyImpl({ pair, indicatorTf, expanded }: { pair: string; 
       }))))
       .catch(() => {})
       .finally(() => { if (!cancelled) setLoading(false); });
-    load();
-    const id = setInterval(load, 60_000);
-    return () => { cancelled = true; clearInterval(id); };
+    const unsubscribe = watchIndicatorPanel(load);
+    return () => { cancelled = true; unsubscribe(); };
   }, [pair, indicatorTf]);
 
   const rows = liveRows;
@@ -9878,9 +9661,8 @@ function RocPanelBodyImpl({ pair, indicatorTf, expanded }: { pair: string; indic
       .then(candles => setLiveRows(candles.map(c => ({ date: c.date, close: c.close }))))
       .catch(() => {})
       .finally(() => { if (!cancelled) setLoading(false); });
-    load();
-    const id = setInterval(load, 60_000);
-    return () => { cancelled = true; clearInterval(id); };
+    const unsubscribe = watchIndicatorPanel(load);
+    return () => { cancelled = true; unsubscribe(); };
   }, [pair, indicatorTf]);
 
   const rows = liveRows;
@@ -10136,9 +9918,8 @@ function AtrPanelBodyImpl({ pair, indicatorTf, expanded }: { pair: string; indic
       .then(candles => setLiveRows(candles.map(c => ({ date: c.date, atr14: c.atr14 }))))
       .catch(() => {})
       .finally(() => { if (!cancelled) setLoading(false); });
-    load();
-    const id = setInterval(load, 60_000);
-    return () => { cancelled = true; clearInterval(id); };
+    const unsubscribe = watchIndicatorPanel(load);
+    return () => { cancelled = true; unsubscribe(); };
   }, [pair, indicatorTf]);
 
   const rows = liveRows;
@@ -10372,9 +10153,8 @@ function SqueezePanelBodyImpl({ pair, indicatorTf, expanded }: { pair: string; i
       }))))
       .catch(() => {})
       .finally(() => { if (!cancelled) setLoading(false); });
-    load();
-    const id = setInterval(load, 60_000);
-    return () => { cancelled = true; clearInterval(id); };
+    const unsubscribe = watchIndicatorPanel(load);
+    return () => { cancelled = true; unsubscribe(); };
   }, [pair, indicatorTf]);
 
   const rows = liveRows;
@@ -10968,9 +10748,8 @@ function MarketStructurePanelBodyImpl({ pair, indicatorTf, expanded }: { pair: s
       }))))
       .catch(() => {})
       .finally(() => { if (!cancelled) setLoading(false); });
-    load();
-    const id = setInterval(load, 60_000);
-    return () => { cancelled = true; clearInterval(id); };
+    const unsubscribe = watchIndicatorPanel(load);
+    return () => { cancelled = true; unsubscribe(); };
   }, [pair, indicatorTf]);
 
   const rows = liveRows;
@@ -11348,9 +11127,8 @@ function VolatilityPanelBodyImpl({ pair, indicatorTf, expanded }: { pair: string
       }))))
       .catch(() => {})
       .finally(() => { if (!cancelled) setLoading(false); });
-    load();
-    const id = setInterval(load, 60_000);
-    return () => { cancelled = true; clearInterval(id); };
+    const unsubscribe = watchIndicatorPanel(load);
+    return () => { cancelled = true; unsubscribe(); };
   }, [pair, indicatorTf]);
 
   const rows = liveRows;
@@ -11644,9 +11422,8 @@ function CciPanelBodyImpl({ pair, indicatorTf, expanded }: { pair: string; indic
       }))))
       .catch(() => {})
       .finally(() => { if (!cancelled) setLoading(false); });
-    load();
-    const id = setInterval(load, 60_000);
-    return () => { cancelled = true; clearInterval(id); };
+    const unsubscribe = watchIndicatorPanel(load);
+    return () => { cancelled = true; unsubscribe(); };
   }, [pair, indicatorTf]);
 
   const rows = liveRows;
@@ -11829,9 +11606,8 @@ function WrPanelBodyImpl({ pair, indicatorTf, expanded }: { pair: string; indica
       .then(candles => setLiveRows(candles.map(c => ({ date: c.date, high: c.high, low: c.low, close: c.close }))))
       .catch(() => {})
       .finally(() => { if (!cancelled) setLoading(false); });
-    load();
-    const id = setInterval(load, 60_000);
-    return () => { cancelled = true; clearInterval(id); };
+    const unsubscribe = watchIndicatorPanel(load);
+    return () => { cancelled = true; unsubscribe(); };
   }, [pair, indicatorTf]);
 
   const rows = liveRows;
@@ -12349,9 +12125,8 @@ function VolumePanelBodyImpl({ pair, indicatorTf, expanded }: { pair: string; in
       }))))
       .catch(() => {})
       .finally(() => { if (!cancelled) setLoading(false); });
-    load();
-    const id = setInterval(load, 60_000);
-    return () => { cancelled = true; clearInterval(id); };
+    const unsubscribe = watchIndicatorPanel(load);
+    return () => { cancelled = true; unsubscribe(); };
   }, [pair, indicatorTf]);
 
   const rows = liveRows;
@@ -12522,9 +12297,8 @@ function KeltPanelBodyImpl({ pair, indicatorTf, expanded }: { pair: string; indi
       }))))
       .catch(() => {})
       .finally(() => { if (!cancelled) setLoading(false); });
-    load();
-    const id = setInterval(load, 60_000);
-    return () => { cancelled = true; clearInterval(id); };
+    const unsubscribe = watchIndicatorPanel(load);
+    return () => { cancelled = true; unsubscribe(); };
   }, [pair, indicatorTf]);
 
   const rows = liveRows;
@@ -12753,289 +12527,6 @@ function KeltPanelBodyImpl({ pair, indicatorTf, expanded }: { pair: string; indi
   );
 }
 
-function buildSynthesisNarrative(result: AnalysisResult, pair: string): {
-  bullets: string[];
-  summary: string;
-  narrative: string;
-  keyInsight: string;
-} {
-  const { direction, confidence, longScore, shortScore, riskReward, entry, stopLoss, tp1, signals } = result;
-  const { trend, momentum, structure, volatility } = signals;
-  const isLong = direction === "LONG";
-
-  const alignedCount = [trend, momentum, structure, volatility].filter(g => g.bias === (isLong ? "bullish" : "bearish")).length;
-  const opposedCount = [trend, momentum, structure, volatility].filter(g => g.bias === (isLong ? "bearish" : "bullish")).length;
-  const neutralCount = [trend, momentum, structure, volatility].filter(g => g.bias === "neutral").length;
-
-  const confLabel =
-    confidence >= 80 ? "high-conviction" :
-    confidence >= 65 ? "moderately strong" :
-    confidence >= 50 ? "moderate"          : "tentative";
-
-  const bullets = [
-    `${alignedCount}/4 groups ${isLong ? "bullish" : "bearish"}${neutralCount > 0 ? ` · ${neutralCount} neutral` : ""}${opposedCount > 0 ? ` · ${opposedCount} opposed` : ""}`,
-    `Long score ${longScore} vs Short score ${shortScore}`,
-    `R/R ${riskReward.toFixed(1)}:1 · Entry ${entry.toFixed(4)} · SL ${stopLoss.toFixed(4)}`,
-  ];
-
-  // One-liner for compact panel — direction + primary driver
-  const primaryCond = trend.bias === (isLong ? "bullish" : "bearish") && trend.conditions.length > 0
-    ? trend.conditions[0]
-    : momentum.conditions.length > 0 ? momentum.conditions[0]
-    : structure.conditions.length > 0 ? structure.conditions[0]
-    : "";
-  const keyInsight =
-    `${isLong ? "Bullish" : "Bearish"} bias · ${confidence}% confidence · ${alignedCount}/4 groups aligned` +
-    (primaryCond ? ` — ${primaryCond.toLowerCase().replace(/\.$/, "")}.` : ".");
-
-  // Short summary for expanded top bar
-  const oppNote = opposedCount > 0
-    ? ` ${opposedCount} group${opposedCount > 1 ? "s are" : " is"} opposed — watch for reversal risk.`
-    : "";
-  const summary =
-    `${isLong ? "Bullish" : "Bearish"} bias, ${confLabel} at ${confidence}%. ` +
-    `${alignedCount} of 4 signal groups agree` +
-    (neutralCount > 0 ? `, ${neutralCount} neutral` : "") +
-    `.${oppNote} ` +
-    `Risk/reward ${riskReward.toFixed(1)}:1 — first target ${tp1.toFixed(4)}, stop ${stopLoss.toFixed(4)}.`;
-
-  // Rich analytical narrative for the right column
-  let narrative = isLong
-    ? `${pair} is presenting a ${confLabel} long opportunity at ${confidence}% confidence. `
-    : `${pair} is presenting a ${confLabel} short opportunity at ${confidence}% confidence. `;
-
-  if (confidence >= 80) {
-    narrative += `Signal alignment is broad and consistent — this is a well-supported, high-quality setup. `;
-  } else if (confidence >= 65) {
-    narrative += `The majority of indicators agree, though some conditions are mixed — size accordingly. `;
-  } else if (confidence >= 50) {
-    narrative += `The directional edge is real but not overwhelming — consider reduced exposure until more signals converge. `;
-  } else {
-    narrative += `The signal is weak and conflicted — treat as speculative until a clearer picture emerges. `;
-  }
-
-  if (trend.bias === (isLong ? "bullish" : "bearish") && trend.conditions.length > 0) {
-    narrative += isLong
-      ? `The trend backdrop is constructive: ${trend.conditions[0].toLowerCase()}. `
-      : `The trend backdrop is deteriorating: ${trend.conditions[0].toLowerCase()}. `;
-    if (trend.conditions.length > 1) narrative += `${trend.conditions[1]}. `;
-  } else if (trend.bias !== "neutral") {
-    narrative += `Note that trend indicators are not unanimously aligned — this is a mixed trend environment. `;
-  }
-
-  if (momentum.bias === (isLong ? "bullish" : "bearish") && momentum.conditions.length > 0) {
-    narrative += `Momentum reinforces the case: ${momentum.conditions[0].toLowerCase()}. `;
-    if (momentum.conditions.length > 1) narrative += `${momentum.conditions[1]}. `;
-  } else if (momentum.bias === "neutral") {
-    narrative += `Momentum is flat — the trade relies on trend and structure rather than oscillator confirmation. `;
-  } else {
-    narrative += `Momentum is diverging from price — wait for oscillators to confirm before committing full size. `;
-  }
-
-  if (structure.bias === (isLong ? "bullish" : "bearish") && structure.conditions.length > 0) {
-    narrative += `Market structure supports the view: ${structure.conditions[0].toLowerCase()}. `;
-    if (structure.conditions.length > 1) narrative += `${structure.conditions[1]}. `;
-  } else if (structure.bias !== "neutral") {
-    narrative += isLong
-      ? `Market structure is not yet fully supportive — price has not cleared all key structural levels. `
-      : `Market structure is providing resistance to the short thesis — watch key support closely. `;
-  }
-
-  if (volatility.bias === "neutral") {
-    narrative += `Volatility is contained and conditions are orderly — the stop at ${stopLoss.toFixed(4)} is well-positioned relative to current ranges.`;
-  } else {
-    narrative += `Volatility is elevated, so widen expectations for intraday noise and reduce size accordingly. Stop is set at ${stopLoss.toFixed(4)}.`;
-  }
-
-  return { bullets, summary, narrative, keyInsight };
-}
-
-function AiSynthesisPanelBodyImpl({ result, pair, expanded }: { result: AnalysisResult; pair: string; expanded?: boolean }) {
-  const { direction, confidence, longScore, shortScore, riskReward, entry, stopLoss, tp1, tp2, tp3, signals } = result;
-  const { trend, momentum, structure, volatility } = signals;
-
-  const isLong       = direction === "LONG";
-  const verdictColor  = isLong ? "#60a5fa" : "#a78bfa";
-  const verdictBg     = isLong ? "rgba(96,165,250,0.12)"  : "rgba(167,139,250,0.12)";
-  const verdictBorder = isLong ? "rgba(96,165,250,0.30)"  : "rgba(167,139,250,0.30)";
-
-  const biasDot   = (b: string) => b === "bullish" ? "#60a5fa" : b === "bearish" ? "#a78bfa" : "#94a3b8";
-  const biasLabel = (b: string) => b === "bullish" ? "Bullish"  : b === "bearish" ? "Bearish"  : "Neutral";
-
-  const groups = [
-    { name: "Trend",      ...trend      },
-    { name: "Momentum",   ...momentum   },
-    { name: "Structure",  ...structure  },
-    { name: "Volatility", ...volatility },
-  ];
-
-  const { bullets, summary, narrative } = buildSynthesisNarrative(result, pair);
-
-  if (!expanded) {
-    return (
-      <div className="h-full flex items-stretch overflow-hidden">
-        {/* Left: verdict + score badges */}
-        <div className="flex flex-col justify-center px-3 gap-1.5 overflow-hidden" style={{ flex: "0 0 27%", minWidth: 0 }}>
-          <div className="flex items-center gap-2">
-            <span className="text-[22px] font-black tracking-wider leading-none shrink-0" style={{ color: verdictColor }}>
-              {direction}
-            </span>
-            <div className="flex items-center gap-1.5 min-w-0" style={{ flex: 1 }}>
-              <div style={{ flex: 1, height: 4, borderRadius: 2, background: "rgba(255,255,255,0.08)" }}>
-                <div style={{ width: `${confidence}%`, height: "100%", borderRadius: 2, background: verdictColor }} />
-              </div>
-              <span className="text-[11px] tabular-nums font-semibold shrink-0" style={{ color: verdictColor }}>{confidence}%</span>
-            </div>
-          </div>
-          <div className="flex items-center gap-2 text-[10px] font-semibold">
-            <span style={{ color: "#60a5fa" }}>LONG {longScore}</span>
-            <span style={{ color: "var(--text-muted)" }}>/</span>
-            <span style={{ color: "#a78bfa" }}>SHORT {shortScore}</span>
-          </div>
-          <div className="flex flex-wrap gap-1">
-            {(result.longIndicators ?? []).map(label => (
-              <span key={label} className="text-[8.5px] font-semibold px-1.5 py-0.5 rounded-full" style={{
-                color:      "#60a5fa",
-                background: "rgba(96,165,250,0.12)",
-                border:     "1px solid rgba(96,165,250,0.25)",
-              }}>{label}</span>
-            ))}
-            {(result.shortIndicators ?? []).map(label => (
-              <span key={label} className="text-[8.5px] font-semibold px-1.5 py-0.5 rounded-full" style={{
-                color:      "#a78bfa",
-                background: "rgba(167,139,250,0.12)",
-                border:     "1px solid rgba(167,139,250,0.25)",
-              }}>{label}</span>
-            ))}
-          </div>
-        </div>
-        <div style={{ width: 1, background: "var(--border-subtle)", alignSelf: "stretch", margin: "8px 0", flexShrink: 0 }} />
-        {/* Middle: signal groups */}
-        <div className="flex flex-col justify-center gap-1.5 px-3" style={{ flex: "0 0 20%", minWidth: 0 }}>
-          {groups.map(g => (
-            <div key={g.name} className="flex items-center gap-1.5">
-              <span style={{ width: 6, height: 6, borderRadius: "50%", background: biasDot(g.bias), flexShrink: 0 }} />
-              <span className="text-[11px]" style={{ color: "var(--text-muted)", minWidth: 56 }}>{g.name}</span>
-              <span className="text-[11px] font-semibold" style={{ color: biasDot(g.bias) }}>{biasLabel(g.bias)}</span>
-            </div>
-          ))}
-        </div>
-        <div style={{ width: 1, background: "var(--border-subtle)", alignSelf: "stretch", margin: "8px 0", flexShrink: 0 }} />
-        {/* Positioning */}
-        <div className="flex flex-col justify-center gap-0.5 px-3 py-2" style={{ flex: "0 0 18%", minWidth: 0 }}>
-          <span className="text-[9px] font-semibold uppercase tracking-widest mb-1" style={{ color: "var(--text-muted)" }}>Positioning</span>
-          {[
-            { label: "Entry", val: entry.toFixed(4),    color: "var(--text-primary)" },
-            { label: "Stop",  val: stopLoss.toFixed(4), color: "#a78bfa" },
-            { label: "TP 1",  val: tp1.toFixed(4),      color: "#60a5fa" },
-            { label: "TP 2",  val: tp2.toFixed(4),      color: "#60a5fa" },
-            { label: "TP 3",  val: tp3.toFixed(4),      color: "#60a5fa" },
-          ].map(row => (
-            <div key={row.label} className="flex items-center justify-between">
-              <span className="text-[10px] shrink-0" style={{ color: "var(--text-muted)" }}>{row.label}</span>
-              <span className="text-[11px] font-semibold tabular-nums" style={{ color: row.color }}>{row.val}</span>
-            </div>
-          ))}
-        </div>
-        <div style={{ width: 1, background: "var(--border-subtle)", alignSelf: "stretch", margin: "8px 0", flexShrink: 0 }} />
-        {/* Far right: synthesis text */}
-        <div className="flex-1 flex items-center px-3 py-1 min-w-0">
-          <p className="text-[11px]" style={{ color: "var(--text-secondary)", lineHeight: 1.35, overflow: "hidden", display: "-webkit-box", WebkitLineClamp: 5, WebkitBoxOrient: "vertical" }}>{narrative}</p>
-        </div>
-      </div>
-    );
-  }
-
-  return (
-    <div className="h-full flex flex-col overflow-hidden">
-      {/* AI analysis block */}
-      <div className="shrink-0 flex" style={{ borderBottom: "1px solid var(--border-subtle)", background: "rgba(255,255,255,0.02)" }}>
-        <div className="flex flex-col items-center justify-center px-5 py-2.5" style={{ flex: "0 0 50%", minWidth: 0 }}>
-          <ul className="flex flex-col gap-0.5 text-center">
-            {bullets.map((b, i) => (
-              <li key={i} className="text-[11px]" style={{ color: "var(--text-secondary)" }}>{b}</li>
-            ))}
-          </ul>
-        </div>
-        <div style={{ width: 1, background: "var(--border-medium)", alignSelf: "stretch", margin: "8px 0" }} />
-        <div className="flex-1 flex items-center justify-center px-5 py-2.5">
-          <p className="text-[12px] leading-relaxed text-center" style={{ color: "var(--text-secondary)" }}>{summary}</p>
-        </div>
-      </div>
-      {/* Main body — 3 columns */}
-      <div className="flex-1 min-h-0 flex overflow-hidden">
-        {/* Left: verdict + entry plan */}
-        <div className="flex flex-col items-center justify-center gap-4 px-6" style={{ flex: "0 0 26%", borderRight: "1px solid var(--border-subtle)" }}>
-          <div className="flex flex-col items-center gap-2 w-full rounded-xl px-5 py-4" style={{ background: verdictBg, border: `1px solid ${verdictBorder}` }}>
-            <span className="text-[10px] uppercase tracking-widest font-bold" style={{ color: "var(--text-muted)" }}>Verdict</span>
-            <span className="text-[30px] font-black tracking-wider leading-none" style={{ color: verdictColor }}>{direction}</span>
-            <div className="flex items-center gap-2 w-full">
-              <div style={{ flex: 1, height: 5, borderRadius: 3, background: "rgba(255,255,255,0.08)" }}>
-                <div style={{ width: `${confidence}%`, height: "100%", borderRadius: 3, background: verdictColor }} />
-              </div>
-              <span className="text-[12px] font-bold tabular-nums" style={{ color: verdictColor }}>{confidence}%</span>
-            </div>
-            <div className="flex items-center gap-3 text-[11px]">
-              <span style={{ color: "#60a5fa" }}>Long {longScore}</span>
-              <span style={{ color: "var(--text-muted)" }}>vs</span>
-              <span style={{ color: "#a78bfa" }}>Short {shortScore}</span>
-            </div>
-          </div>
-          <div className="w-full flex flex-col gap-1.5">
-            {[
-              { label: "Entry",  val: entry.toFixed(4),            color: "var(--text-primary)" },
-              { label: "Stop",   val: stopLoss.toFixed(4),         color: "#a78bfa" },
-              { label: "TP 1",   val: tp1.toFixed(4),              color: "#60a5fa" },
-              { label: "TP 2",   val: tp2.toFixed(4),              color: "#60a5fa" },
-              { label: "TP 3",   val: tp3.toFixed(4),              color: "#60a5fa" },
-              { label: "R/R",    val: `${riskReward.toFixed(1)}:1`, color: "var(--text-secondary)" },
-            ].map(row => (
-              <div key={row.label} className="flex items-center justify-between">
-                <span className="text-[10px]" style={{ color: "var(--text-muted)" }}>{row.label}</span>
-                <span className="text-[11px] font-semibold tabular-nums" style={{ color: row.color }}>{row.val}</span>
-              </div>
-            ))}
-          </div>
-        </div>
-        {/* Middle: 4 signal groups */}
-        <div className="flex flex-col flex-1 min-w-0" style={{ borderRight: "1px solid var(--border-subtle)" }}>
-          {groups.map((g, i, arr) => (
-            <div
-              key={g.name}
-              className="flex-1 flex flex-col px-4 py-3"
-              style={{ borderBottom: i < arr.length - 1 ? "1px solid var(--border-subtle)" : undefined }}
-            >
-              <div className="flex items-center gap-2 mb-1.5">
-                <span style={{ width: 8, height: 8, borderRadius: "50%", background: biasDot(g.bias), flexShrink: 0 }} />
-                <span className="text-[11px] font-bold uppercase tracking-wide" style={{ color: biasDot(g.bias) }}>{g.name}</span>
-                <span
-                  className="text-[9px] font-semibold px-1.5 py-0.5 rounded-full ml-auto"
-                  style={{ color: biasDot(g.bias), background: `${biasDot(g.bias)}1a`, border: `1px solid ${biasDot(g.bias)}40` }}
-                >
-                  {biasLabel(g.bias)}
-                </span>
-              </div>
-              <ul className="flex flex-col gap-0.5">
-                {g.conditions.map((c, j) => (
-                  <li key={j} className="text-[10px] flex items-start gap-1.5">
-                    <span style={{ color: "var(--text-muted)", flexShrink: 0, lineHeight: "16px" }}>·</span>
-                    <span style={{ color: "var(--text-secondary)" }}>{c}</span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          ))}
-        </div>
-        {/* Right: synthesis narrative */}
-        <div className="flex flex-col px-6 py-5 gap-3" style={{ flex: "0 0 30%" }}>
-          <span className="text-[10px] font-bold uppercase tracking-widest" style={{ color: "var(--text-muted)" }}>Synthesis</span>
-          <p className="text-[13px] leading-relaxed" style={{ color: "var(--text-secondary)" }}>{narrative}</p>
-        </div>
-      </div>
-    </div>
-  );
-}
-
 // ─── Candle pattern detection ─────────────────────────────────────────────────
 
 interface CandlePattern {
@@ -13207,19 +12698,6 @@ function detectCandlePatterns(candles: CandleCtxRow[]): CandlePattern[] {
 // pattern that are the same shape in opposite trend context (Hammer /
 // Hanging Man, Inverted Hammer / Shooting Star, etc.) share one toggle
 // instead of forcing the user to pick each bias separately.
-const REVERSAL_PATTERN_GROUPS: { label: string; patterns: string[] }[] = [
-  { label: "Engulfing",                        patterns: ["Bullish Engulfing", "Bearish Engulfing"] },
-  { label: "Engulfing Variant",                patterns: ["Bullish Engulfing Variant", "Bearish Engulfing Variant"] },
-  { label: "Piercing / Dark Cloud",             patterns: ["Piercing Line", "Dark Cloud Cover"] },
-  { label: "Star",                              patterns: ["Morning Star", "Evening Star"] },
-  { label: "Doji Star",                         patterns: ["Doji Morning Star", "Doji Evening Star"] },
-  { label: "Hammer / Hanging Man",              patterns: ["Hammer", "Hanging Man"] },
-  { label: "Dragonfly Doji",                    patterns: ["Dragonfly Doji"] },
-  { label: "Inverted Hammer / Shooting Star",   patterns: ["Inverted Hammer", "Shooting Star"] },
-  { label: "Tweezers",                          patterns: ["Tweezers Bottom", "Tweezers Top"] },
-  { label: "Harami",                            patterns: ["Bullish Harami", "Bearish Harami"] },
-  { label: "Harami Cross",                      patterns: ["Bullish Harami Cross", "Bearish Harami Cross"] },
-];
 const DEFAULT_REVERSAL_GROUPS = [
   "Engulfing", "Engulfing Variant", "Hammer / Hanging Man", "Dragonfly Doji", "Inverted Hammer / Shooting Star",
 ];
@@ -13541,9 +13019,8 @@ function RegimePanelBodyImpl({ pair, indicatorTf, expanded, showCandles, onToggl
       }))))
       .catch(() => {})
       .finally(() => { if (!cancelled) setLoading(false); });
-    load();
-    const id = setInterval(load, 60_000);
-    return () => { cancelled = true; clearInterval(id); };
+    const unsubscribe = watchIndicatorPanel(load);
+    return () => { cancelled = true; unsubscribe(); };
   }, [pair, indicatorTf]);
 
   const rows = liveRows;
@@ -13822,9 +13299,8 @@ function CandleContextPanelBodyImpl({ pair, indicatorTf, expanded }: { pair: str
       }))))
       .catch(() => {})
       .finally(() => { if (!cancelled) setLoading(false); });
-    load();
-    const id = setInterval(load, 60_000);
-    return () => { cancelled = true; clearInterval(id); };
+    const unsubscribe = watchIndicatorPanel(load);
+    return () => { cancelled = true; unsubscribe(); };
   }, [pair, indicatorTf]);
 
   if (loading) return (
@@ -14024,7 +13500,7 @@ function CandleContextPanelBodyImpl({ pair, indicatorTf, expanded }: { pair: str
 // Several of those poll the exact same (pair, tf) on the same cadence (e.g.
 // Sessions and 1H Zones both poll 1H every 10s) — without sharing, each is
 // an independent uncached OANDA call fired every tick. Same pattern as
-// stackCandleCache below, just for the raw (non-indicator) candle command.
+// stackCandleCache below, for the lightweight chart candles with RSI.
 const rawCandleCache = new Map<string, { ts: number; promise: Promise<RawCandleTf[]> }>();
 // Must exceed the 10s poll cadence used by every consumer above — otherwise
 // two effects polling the same (pair, tf) a few seconds apart (mount-time
@@ -14046,16 +13522,6 @@ function getLiveCandles(pair: string, tf: string): Promise<RawCandleTf[]> {
   return promise;
 }
 
-// One instrument+timeframe candle series, fetched only while `enabled` (a
-// toggle button — Supply/Demand zone, Trend Line, Pivot, Sessions, 8am box —
-// is on) and cleared to [] the moment it's switched off. Consolidates what
-// used to be a hand-rolled useState+useEffect pair repeated ~18 times across
-// PriceHistoryChart (one per timeframe per feature) into a single call each.
-// pollMs is optional: the Supply/Demand zone, Sessions, and 8am box features
-// pass 10_000 so a still-forming candle's O/H/L/C keeps tracking live price;
-// the auto Trend Line and Pivot Points features only ever fetch once per
-// toggle/pair change (that distinction is intentional and predates this
-// hook — preserved exactly, not something to unify away).
 // Field-by-field comparison, not reference equality — a poll tick almost
 // always returns a freshly-deserialized array even when nothing actually
 // changed. Without this, every consumer memoizing off the `candles`
@@ -14068,35 +13534,34 @@ function rawCandlesEqual(a: RawCandleTf[], b: RawCandleTf[]): boolean {
   for (let i = 0; i < a.length; i++) {
     const x = a[i], y = b[i];
     if (x.date !== y.date || x.timestamp !== y.timestamp || x.open !== y.open ||
-        x.high !== y.high || x.low !== y.low || x.close !== y.close || x.volume !== y.volume) {
+        x.high !== y.high || x.low !== y.low || x.close !== y.close || x.volume !== y.volume || x.rsi14 !== y.rsi14 ||
+        x.rsi14_sma5 !== y.rsi14_sma5) {
       return false;
     }
   }
   return true;
 }
 
-function useLiveCandles(pair: string, tf: string, enabled: boolean, pollMs?: number): RawCandleTf[] {
-  const [candles, setCandles] = useState<RawCandleTf[]>([]);
-  useEffect(() => {
-    if (!enabled) { setCandles(prev => prev.length === 0 ? prev : []); return; }
-    // Switching pair/tf/enabled while a fetch is in flight must not let
-    // that superseded fetch's late resolution overwrite the state a NEWER
-    // effect run already set — without this, flipping EUR/USD -> GBP/USD
-    // could briefly render EUR-priced zones/trend lines on the GBP chart
-    // if the EUR fetch happens to resolve after the GBP one.
-    let cancelled = false;
-    const load = () => getLiveCandles(pair, tf)
-      .then(c => { if (!cancelled) setCandles(prev => rawCandlesEqual(prev, c) ? prev : c); })
-      .catch(() => { if (!cancelled) setCandles(prev => prev.length === 0 ? prev : []); });
-    load();
-    if (!pollMs) return () => { cancelled = true; };
-    const id = setInterval(load, pollMs);
-    return () => { cancelled = true; clearInterval(id); };
-  }, [enabled, pair, tf, pollMs]);
-  return candles;
-}
-
 const STACK_TFS = ["1W", "1D", "4H", "1H", "15M", "5M", "1M"] as const;
+
+// A favorite can mount halfway through its original's refresh cycle. Keep
+// all copies on one tick so each sees the same cached candles on refresh.
+const indicatorRefreshers = new Set<() => void>();
+let indicatorTimer: ReturnType<typeof setInterval> | undefined;
+function watchIndicatorPanel(load: () => void) {
+  load();
+  indicatorRefreshers.add(load);
+  if (indicatorTimer === undefined) {
+    indicatorTimer = setInterval(() => indicatorRefreshers.forEach(refresh => refresh()), 60_000);
+  }
+  return () => {
+    indicatorRefreshers.delete(load);
+    if (indicatorRefreshers.size === 0) {
+      clearInterval(indicatorTimer);
+      indicatorTimer = undefined;
+    }
+  };
+}
 
 // Deduplicated, briefly cached candle fetch shared by every strategy stack
 // panel AND every indicator panel (MACD, RSI, ADX, etc. — see their 60s poll
@@ -14142,42 +13607,128 @@ function StackLight({ color, pulsing, expanded }: { color: string; pulsing: bool
 }
 
 // Legend explaining how to read a stack panel's lights and colors (expanded view only).
-function StackLegend({ bullRule, bearRule, trendRule, consolRule }: { bullRule: string; bearRule: string; trendRule: string; consolRule: string }) {
+function StackLegend({ bullRule, bearRule, trendRule, consolRule, neutralRule, bullLabel, bearLabel }: StackRules) {
   return (
     <div style={{ flexShrink: 0, marginTop: 8, paddingTop: 10, borderTop: "1px solid var(--border-subtle)" }}>
       <span style={{ display: "block", fontSize: 9, fontWeight: 800, textTransform: "uppercase", letterSpacing: "0.12em", color: "var(--text-muted)", marginBottom: 8 }}>How to read</span>
       <div style={{ display: "grid", gridTemplateColumns: "auto 1fr", columnGap: 12, rowGap: 6, fontSize: 11, lineHeight: 1.4, alignItems: "baseline" }}>
-        <span style={{ color: "#60a5fa", fontWeight: 700, whiteSpace: "nowrap" }}>Bullish</span>
+        <span style={{ color: "#60a5fa", fontWeight: 700, whiteSpace: "nowrap" }}>{bullLabel ?? "Bullish"}</span>
         <span style={{ color: "var(--text-secondary)" }}>{bullRule}</span>
-        <span style={{ color: "#a78bfa", fontWeight: 700, whiteSpace: "nowrap" }}>Bearish</span>
+        <span style={{ color: "#a78bfa", fontWeight: 700, whiteSpace: "nowrap" }}>{bearLabel ?? "Bearish"}</span>
         <span style={{ color: "var(--text-secondary)" }}>{bearRule}</span>
-        <span style={{ color: "var(--text-primary)", fontWeight: 700, whiteSpace: "nowrap" }}>Trending</span>
-        <span style={{ color: "var(--text-secondary)" }}>{trendRule} <span style={{ color: "var(--text-muted)" }}>· pulsing light</span></span>
-        <span style={{ color: "var(--text-muted)", fontWeight: 700, whiteSpace: "nowrap" }}>Consolidating</span>
-        <span style={{ color: "var(--text-secondary)" }}>{consolRule} <span style={{ color: "var(--text-muted)" }}>· grey light</span></span>
+        {neutralRule ? <>
+          <span style={{ color: "var(--text-muted)", fontWeight: 700 }}>Neutral</span>
+          <span style={{ color: "var(--text-secondary)" }}>{neutralRule}</span>
+        </> : <>
+          <span style={{ color: "var(--text-primary)", fontWeight: 700, whiteSpace: "nowrap" }}>Trending</span>
+          <span style={{ color: "var(--text-secondary)" }}>{trendRule} <span style={{ color: "var(--text-muted)" }}>· pulsing light</span></span>
+          <span style={{ color: "var(--text-muted)", fontWeight: 700, whiteSpace: "nowrap" }}>Consolidating</span>
+          <span style={{ color: "var(--text-secondary)" }}>{consolRule} <span style={{ color: "var(--text-muted)" }}>· grey light</span></span>
+        </>}
       </div>
     </div>
   );
 }
 
-// Direction + trend/consolidation state for one timeframe in a strategy stack panel.
-type StackTfState = { dir: "bullish" | "bearish" | "neutral"; cond: "trending" | "consolidating" };
+function structureStack(): StackDefinition {
+  return {
+    id: "ms-stack", label: "STRUCTURE", headerLabel: "Structure",
+    sub: "Swing-structure bias (HH/HL vs LH/LL) · trending vs range",
+    bullRule: "higher highs & higher lows (HH/HL)", bearRule: "lower highs & lower lows (LH/LL)",
+    trendRule: "clean HH/HL or LH/LL structure", consolRule: "range or character shift (CHoCH)",
+    compute: (_, rows) => {
+      const { state } = computeMarketStructure(rows);
+      if (state === "Strong Bullish" || state === "Bullish") return { dir: "bullish", cond: "trending" };
+      if (state === "Strong Bearish" || state === "Bearish") return { dir: "bearish", cond: "trending" };
+      return { dir: "neutral", cond: "consolidating" };
+    },
+  };
+}
 
-// Shared body for every strategy stack panel: a header tally, a per-timeframe light/label
-// row over STACK_TFS, and the expanded legend. Panels differ only in the header label, the
-// per-candle compute, and the four legend rules — all passed as props. Consumes the shared
-// indicator engine (get_live_candles_computed) via getStackCandles; no UI-side math.
-function StackPanelBodyImpl({ pair, expanded, headerLabel, compute, bullRule, bearRule, trendRule, consolRule, labelMinWidth }: {
-  pair: string;
-  expanded?: boolean;
-  headerLabel: string;
-  compute: (last: RawCandleV3) => StackTfState;
-  bullRule: string;
-  bearRule: string;
-  trendRule: string;
-  consolRule: string;
-  labelMinWidth?: boolean;
-}) {
+// These studies use the same analysis functions as their full-size panels.
+// Session VWAP is only defined on the five intraday chart timeframes.
+function additionalStackDefinitions(): StackDefinition[] {
+  return [
+    ...indicatorStacks,
+    averageStack("SMA 400", (last, rows) => {
+      if (rows.length < 400) return;
+      return priceComparison(last.close, computeSMA(rows.slice(-400).map(r => r.close), 400)[399]);
+    }),
+    {
+      id: "vwap-stack", label: "VWAP", headerLabel: "Session",
+      bullRule: "Close above session VWAP", bearRule: "Close below session VWAP",
+      neutralRule: "Close at VWAP. Daily and weekly bars have no intraday session VWAP.",
+      compute: (last, rows, _, tf) => {
+        if (!VWAP_TIMEFRAMES.has(tf)) return;
+        const values = computeVWAP(rows, true);
+        return priceComparison(last.close, values[values.length - 1]);
+      },
+    },
+    {
+      id: "wr-stack", label: "WILLIAMS %R", headerLabel: "%R 14",
+      bullRule: "%R below −80 (oversold)", bearRule: "%R above −20 (overbought)",
+      neutralRule: "%R from −80 through −20",
+      compute: (_, rows) => {
+        if (rows.length < 14) return;
+        const value = computeWR(rows, rows.length - 1);
+        return value < -80 ? { dir: "bullish", label: "Oversold" }
+          : value > -20 ? { dir: "bearish", label: "Overbought" }
+          : { dir: "neutral", label: "Midrange" };
+      },
+    },
+    {
+      id: "regime-stack", label: "REGIME", headerLabel: "Regime",
+      bullRule: "Confirmed trend with +DI above −DI", bearRule: "Confirmed trend with −DI above +DI",
+      neutralRule: "Ranging, compression, expansion or equal DI readings. The regime follows Regime Detection.",
+      compute: (last, rows) => {
+        const sequence = computeRegimeSequence(rows.map(mapToSheetRow));
+        const regime = sequence[sequence.length - 1];
+        const trend = regime === "StrongTrending" || regime === "Trending";
+        return {
+          dir: !trend || last.di_plus === last.di_minus ? "neutral" : last.di_plus > last.di_minus ? "bullish" : "bearish",
+          label: regime === "StrongTrending" ? "Strong trend" : regime,
+          cond: trend ? "trending" : "consolidating",
+        };
+      },
+    },
+    {
+      id: "candle-context-stack", label: "CANDLE CONTEXT", headerLabel: "Pattern",
+      bullRule: "Top pattern in the last five candles is bullish",
+      bearRule: "Top pattern in the last five candles is bearish",
+      neutralRule: "No pattern detected. Hover over a timeframe to see the pattern name.",
+      compute: (_, rows) => {
+        if (rows.length < 2) return;
+        const pattern = detectCandlePatterns(rows.slice(-5))[0];
+        return pattern ? { dir: pattern.bias, label: pattern.bias, detail: pattern.name }
+          : { dir: "neutral", label: "No pattern" };
+      },
+    },
+    {
+      id: "failure-swing-stack", label: "FAILURE SWING", headerLabel: "Wick",
+      bullLabel: "Lower wick", bearLabel: "Upper wick",
+      bullRule: "Up candle with a measurable wick below the open",
+      bearRule: "Down candle with a measurable wick above the open",
+      neutralRule: "Flat candle or no measurable wick. Hover for the size in Failure Swing units.",
+      compute: (last, _, pair) => {
+        const wick = computeFsWick(mapToSheetRow(last), pair);
+        if (!wick) return { dir: "neutral", label: "No wick" };
+        const up = last.close > last.open;
+        return { dir: up ? "bullish" : "bearish", label: up ? "Lower wick" : "Upper wick",
+          detail: String(wick) + (FOREX_PAIRS.has(pair) ? " pips" : " points") };
+      },
+    },
+  ];
+}
+
+function renderStack(id: string, pair: string, expanded = false) {
+  const study = STACK_BY_ID.get(id);
+  return study ? <StackPanelBody key={pair} study={study} pair={pair} expanded={expanded} /> : null;
+}
+
+// All timeframes and all copies read the same computed candle cache.
+function StackPanelBodyImpl({ pair, expanded, study }: { pair: string; expanded: boolean; study: StackDefinition }) {
+  const { headerLabel, compute } = study;
+  const labelMinWidth = study.id === "macd-stack";
   const [states, setStates] = useState<Record<string, StackTfState>>({});
   const [loading, setLoading] = useState(false);
 
@@ -14191,14 +13742,14 @@ function StackPanelBodyImpl({ pair, expanded, headerLabel, compute, bullRule, be
           const candles = await getStackCandles(pair, tf);
           const last = candles[candles.length - 1];
           if (!last) return;
-          next[tf] = compute(last);
+          const state = compute(last, candles, pair, tf);
+          if (state) next[tf] = state;
         } catch { /* leave timeframe unset on fetch error */ }
       }));
       if (!cancelled) { setStates(next); setLoading(false); }
     };
-    load();
-    const id = setInterval(load, 60_000);
-    return () => { cancelled = true; clearInterval(id); };
+    const unsubscribe = watchIndicatorPanel(load);
+    return () => { cancelled = true; unsubscribe(); };
   }, [pair, compute]);
 
   const bulls = STACK_TFS.filter(tf => states[tf]?.dir === "bullish").length;
@@ -14226,13 +13777,13 @@ function StackPanelBodyImpl({ pair, expanded, headerLabel, compute, bullRule, be
           const isBull   = dir === "bullish";
           const isBear   = dir === "bearish";
           const dirColor = isBull ? "#60a5fa" : isBear ? "#a78bfa" : "var(--text-muted)";
-          const onColor  = trending ? dirColor : "var(--text-muted)";
+          const onColor  = (trending || st?.label) ? dirColor : "var(--text-muted)";
           const bg       = "rgba(255,255,255,0.04)";
           const border   = "var(--border-subtle)";
           const condWord = trending ? "Trending" : "Consolidating";
-          const label    = !dir ? (loading ? "…" : "—") : condWord;
+          const label    = !dir ? (loading ? "…" : "—") : st?.label ?? condWord;
           return (
-            <div key={tf} style={{
+            <div key={tf} data-stack-tf={tf} title={st?.detail} style={{
               flex: 1, minHeight: 0, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 4,
               padding: expanded ? "0 14px" : "0 6px", borderRadius: 8, background: bg, border: `1px solid ${border}`,
             }}>
@@ -14248,197 +13799,16 @@ function StackPanelBodyImpl({ pair, expanded, headerLabel, compute, bullRule, be
         })}
       </div>
       {expanded && (
-        <StackLegend bullRule={bullRule} bearRule={bearRule} trendRule={trendRule} consolRule={consolRule} />
+        <StackLegend {...study} />
       )}
     </div>
   );
 }
 
-// MACD Stack — live MACD-vs-signal direction across every timeframe.
-const macdStackCompute = (last: RawCandleV3): StackTfState => {
-  const dir: StackTfState["dir"] = last.macd > last.macd_signal ? "bullish" : last.macd < last.macd_signal ? "bearish" : "neutral";
-  // Trending when MACD and its signal line sit on the same side of the zero line.
-  const trending = (last.macd > 0 && last.macd_signal > 0) || (last.macd < 0 && last.macd_signal < 0);
-  return { dir, cond: trending ? "trending" : "consolidating" };
-};
-function MacdStackPanelBodyImpl({ pair, expanded }: { pair: string; expanded?: boolean }) {
-  return <StackPanelBody pair={pair} expanded={expanded} headerLabel="vs Signal" compute={macdStackCompute}
-    bullRule="MACD line above its signal line" bearRule="MACD line below its signal line"
-    trendRule="MACD and signal on the same side of zero" consolRule="MACD and signal straddle the zero line" labelMinWidth />;
-}
-
-// EMA 9/20 Stack — live EMA9-vs-EMA20 direction plus price-vs-EMA trend/consolidation, per timeframe.
-const emaStackCompute = (last: RawCandleV3): StackTfState => {
-  const dir: StackTfState["dir"] = last.ema9 > last.ema20 ? "bullish" : last.ema9 < last.ema20 ? "bearish" : "neutral";
-  // Trending when price sits clearly on one side of BOTH EMAs; consolidating when price is between them.
-  const trending = (last.close > last.ema9 && last.close > last.ema20) || (last.close < last.ema9 && last.close < last.ema20);
-  return { dir, cond: trending ? "trending" : "consolidating" };
-};
-function EmaStackPanelBodyImpl({ pair, expanded }: { pair: string; expanded?: boolean }) {
-  return <StackPanelBody pair={pair} expanded={expanded} headerLabel="9 vs 20" compute={emaStackCompute}
-    bullRule="EMA9 above EMA20" bearRule="EMA9 below EMA20"
-    trendRule="price above or below both EMAs" consolRule="price between the two EMAs" />;
-}
-
-// EMA 50/200 Stack — live EMA50-vs-EMA200 direction plus price-vs-EMA trend/consolidation, per timeframe.
-const ema200StackCompute = (last: RawCandleV3): StackTfState => {
-  const dir: StackTfState["dir"] = last.ema50 > last.ema200 ? "bullish" : last.ema50 < last.ema200 ? "bearish" : "neutral";
-  // Trending when price sits clearly on one side of BOTH EMAs; consolidating when price is between them.
-  const trending = (last.close > last.ema50 && last.close > last.ema200) || (last.close < last.ema50 && last.close < last.ema200);
-  return { dir, cond: trending ? "trending" : "consolidating" };
-};
-function Ema200StackPanelBodyImpl({ pair, expanded }: { pair: string; expanded?: boolean }) {
-  return <StackPanelBody pair={pair} expanded={expanded} headerLabel="50 vs 200" compute={ema200StackCompute}
-    bullRule="EMA50 above EMA200" bearRule="EMA50 below EMA200"
-    trendRule="price above or below both EMAs" consolRule="price between the two EMAs" />;
-}
-
-// ADX Stack — live +DI/−DI direction plus ADX trend-strength state, per timeframe.
-const adxStackCompute = (last: RawCandleV3): StackTfState => {
-  const dir: StackTfState["dir"] = last.di_plus > last.di_minus ? "bullish" : last.di_plus < last.di_minus ? "bearish" : "neutral";
-  // Trending when ADX confirms trend strength (>= 25); consolidating below that.
-  const trending = last.adx >= 25;
-  return { dir, cond: trending ? "trending" : "consolidating" };
-};
-function AdxStackPanelBodyImpl({ pair, expanded }: { pair: string; expanded?: boolean }) {
-  return <StackPanelBody pair={pair} expanded={expanded} headerLabel="DI / ADX" compute={adxStackCompute}
-    bullRule="+DI above −DI" bearRule="−DI above +DI"
-    trendRule="ADX at or above 25" consolRule="ADX below 25" />;
-}
-
-// RSI Stack — live RSI-14 momentum direction plus trending/consolidating state, per timeframe.
-const rsiStackCompute = (last: RawCandleV3): StackTfState => {
-  const dir: StackTfState["dir"] = last.rsi14 > 50 ? "bullish" : last.rsi14 < 50 ? "bearish" : "neutral";
-  // Trending when RSI holds a momentum band (>= 60 or <= 40); consolidating when it hugs the midline.
-  const trending = last.rsi14 >= 60 || last.rsi14 <= 40;
-  return { dir, cond: trending ? "trending" : "consolidating" };
-};
-function RsiStackPanelBodyImpl({ pair, expanded }: { pair: string; expanded?: boolean }) {
-  return <StackPanelBody pair={pair} expanded={expanded} headerLabel="RSI 14" compute={rsiStackCompute}
-    bullRule="RSI above 50" bearRule="RSI below 50"
-    trendRule="RSI at or beyond 60 / 40" consolRule="RSI between 40 and 60" />;
-}
-
-// Squeeze Stack — live volatility squeeze state (Bollinger inside Keltner) plus break direction, per timeframe.
-const squeezeStackCompute = (last: RawCandleV3): StackTfState => {
-  const dir: StackTfState["dir"] = last.close > last.bb_middle ? "bullish" : last.close < last.bb_middle ? "bearish" : "neutral";
-  // Squeeze ON (Bollinger inside Keltner) = consolidating; bands released outside KC = trending.
-  const squeezeOn = last.bb_upper <= last.keltner_upper && last.bb_lower >= last.keltner_lower;
-  return { dir, cond: squeezeOn ? "consolidating" : "trending" };
-};
-function SqueezeStackPanelBodyImpl({ pair, expanded }: { pair: string; expanded?: boolean }) {
-  return <StackPanelBody pair={pair} expanded={expanded} headerLabel="Squeeze" compute={squeezeStackCompute}
-    bullRule="price above Bollinger basis" bearRule="price below Bollinger basis"
-    trendRule="Bollinger bands outside Keltner (released)" consolRule="Bollinger bands inside Keltner (in squeeze)" />;
-}
-
-// CCI Stack — live CCI direction plus trending/ranging state, per timeframe.
-const cciStackCompute = (last: RawCandleV3): StackTfState => {
-  const dir: StackTfState["dir"] = last.cci > 0 ? "bullish" : last.cci < 0 ? "bearish" : "neutral";
-  // Trending when CCI is beyond ±100 (classic strong-trend reading); ranging within the band.
-  const trending = Math.abs(last.cci) > 100;
-  return { dir, cond: trending ? "trending" : "consolidating" };
-};
-function CciStackPanelBodyImpl({ pair, expanded }: { pair: string; expanded?: boolean }) {
-  return <StackPanelBody pair={pair} expanded={expanded} headerLabel="CCI" compute={cciStackCompute}
-    bullRule="CCI above 0" bearRule="CCI below 0"
-    trendRule="CCI beyond ±100" consolRule="CCI within ±100" />;
-}
-
-// Market Structure Stack — multi-timeframe swing-structure bias via the shared
-// computeMarketStructure engine: HH/HL = bullish, LH/LL = bearish, Range/Shifting = consolidating.
-// Reuses the deduped getStackCandles fetch and the shared structure engine; no UI-side math.
-function MarketStructureStackPanelBodyImpl({ pair, expanded }: { pair: string; expanded?: boolean }) {
-  type TfState = { dir: "bullish" | "bearish" | "neutral"; cond: "trending" | "consolidating" };
-  const [states, setStates] = useState<Record<string, TfState>>({});
-  const [loading, setLoading] = useState(false);
-
-  useEffect(() => {
-    let cancelled = false;
-    setLoading(true);
-    const load = async () => {
-      const next: Record<string, TfState> = {};
-      await Promise.all(STACK_TFS.map(async tf => {
-        try {
-          const candles = await getStackCandles(pair, tf);
-          if (candles.length === 0) return;
-          const rows: MsRow[] = candles.map(c => ({ date: c.date, open: c.open, high: c.high, low: c.low, close: c.close, atr14: c.atr14 }));
-          const { state } = computeMarketStructure(rows);
-          if (state === "Strong Bullish" || state === "Bullish")      next[tf] = { dir: "bullish", cond: "trending" };
-          else if (state === "Strong Bearish" || state === "Bearish") next[tf] = { dir: "bearish", cond: "trending" };
-          else                                                        next[tf] = { dir: "neutral", cond: "consolidating" }; // Range / Shifting
-        } catch { /* leave timeframe unset on fetch error */ }
-      }));
-      if (!cancelled) { setStates(next); setLoading(false); }
-    };
-    load();
-    const id = setInterval(load, 60_000);
-    return () => { cancelled = true; clearInterval(id); };
-  }, [pair]);
-
-  const bulls = STACK_TFS.filter(tf => states[tf]?.dir === "bullish").length;
-  const bears = STACK_TFS.filter(tf => states[tf]?.dir === "bearish").length;
-
-  return (
-    <div className="flex flex-col h-full" style={{
-      padding: expanded ? 16 : 6, gap: expanded ? 8 : 4, minHeight: 0,
-      width: "100%", maxWidth: expanded ? 560 : undefined, marginLeft: expanded ? "auto" : undefined, marginRight: expanded ? "auto" : undefined,
-    }}>
-      <div style={{
-        display: "flex", alignItems: "center", justifyContent: "center", gap: 12, flexShrink: 0,
-        fontSize: expanded ? 12 : 9, fontWeight: 700,
-        paddingBottom: expanded ? 6 : 2, borderBottom: "1px solid var(--border-subtle)",
-      }}>
-        <span style={{ color: "var(--text-muted)", textTransform: "uppercase", letterSpacing: "0.08em" }}>Structure</span>
-        <span style={{ color: "#60a5fa" }}>● {bulls}</span>
-        <span style={{ color: "#a78bfa" }}>● {bears}</span>
-      </div>
-      <div style={{ display: "flex", flexDirection: "column", flex: 1, gap: expanded ? 6 : 2, minHeight: 0 }}>
-        {STACK_TFS.map(tf => {
-          const st       = states[tf];
-          const dir      = st?.dir;
-          const cond     = st?.cond;
-          const trending = cond === "trending";
-          const isBull   = dir === "bullish";
-          const isBear   = dir === "bearish";
-          const dirColor = isBull ? "#60a5fa" : isBear ? "#a78bfa" : "var(--text-muted)";
-          const onColor  = trending ? dirColor : "var(--text-muted)";
-          const bg       = "rgba(255,255,255,0.04)";
-          const border   = "var(--border-subtle)";
-          const condWord = cond === "trending" ? "Trending" : cond === "consolidating" ? "Consolidating" : "";
-          const label    = !dir ? (loading ? "…" : "—") : condWord;
-          return (
-            <div key={tf} style={{
-              flex: 1, minHeight: 0, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 4,
-              padding: expanded ? "0 14px" : "0 6px", borderRadius: 8, background: bg, border: `1px solid ${border}`,
-            }}>
-              <span style={{ fontSize: expanded ? 14 : 11, fontWeight: 800, letterSpacing: "0.06em", color: "var(--text-secondary)", flexShrink: 0 }}>{tf}</span>
-              <span style={{ display: "flex", alignItems: "center", gap: 5, flexShrink: 0 }}>
-                <StackLight color={onColor} pulsing={trending} expanded={expanded} />
-                <span style={{ fontSize: expanded ? 12 : 9, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.04em", color: onColor, textAlign: "right" }}>
-                  {label}
-                </span>
-              </span>
-            </div>
-          );
-        })}
-      </div>
-      {expanded && (
-        <StackLegend
-          bullRule="higher highs & higher lows (HH/HL)"
-          bearRule="lower highs & lower lows (LH/LL)"
-          trendRule="clean HH/HL or LH/LL structure"
-          consolRule="range or character shift (CHoCH)"
-        />
-      )}
-    </div>
-  );
-}
-
-function BlankPanel({ area, label, style, onExpand, badge, subtitle, subtitle2, children,
-  isDragging, isDragOver, containerRef, onHeaderMouseDown, pinned, headerActions,
+function BlankPanel({ indicatorId, label, style, onExpand, badge, subtitle, subtitle2, children,
+  isDragging, isDragOver, containerRef, onHeaderMouseDown, headerActions,
 }: {
-  area?: string;
+  indicatorId?: string;
   label: string;
   sub: string;
   style?: React.CSSProperties;
@@ -14451,22 +13821,22 @@ function BlankPanel({ area, label, style, onExpand, badge, subtitle, subtitle2, 
   isDragOver?: boolean;
   containerRef?: (el: HTMLDivElement | null) => void;
   onHeaderMouseDown?: (e: React.MouseEvent) => void;
-  pinned?: boolean;
   headerActions?: React.ReactNode;
 }) {
   return (
     <div
       ref={containerRef}
+      data-indicator={indicatorId}
+      data-stack={indicatorId && STACK_BY_ID.has(indicatorId) ? true : undefined}
       className="relative overflow-hidden flex flex-col"
       style={{
-        gridArea:     area,
         borderRadius: "14px",
         border:       isDragOver ? "2px solid var(--accent)" : "2px solid transparent",
         background: [
           "linear-gradient(var(--bg-panel), var(--bg-panel)) padding-box",
           "radial-gradient(ellipse 80% 80% at 0% 0%, rgba(255,255,255,0.18) 0%, rgba(255,255,255,0.06) 50%, rgba(255,255,255,0.03) 100%) border-box",
         ].join(", "),
-        opacity:    isDragging ? 0.45 : 1,
+        opacity:    isDragging ? 0.45 : undefined,
         transition: "opacity 0.15s, border-color 0.15s",
         ...style,
       }}
@@ -14485,18 +13855,23 @@ function BlankPanel({ area, label, style, onExpand, badge, subtitle, subtitle2, 
 
       {/* Header */}
       <div
-        className="flex items-center shrink-0 px-3 py-1.5"
+        className="tm-card-header flex items-center shrink-0 px-3 py-1.5"
         style={{ borderBottom: "1px solid var(--border-subtle)", zIndex: 1 }}
       >
-        {/* Drag handle — hidden on pinned panels */}
-        {!pinned && (
+        {onHeaderMouseDown ? (
           <div
-            className="shrink-0 flex items-center mr-1.5"
+            className="tm-card-grip shrink-0 flex items-center mr-1.5"
             style={{ cursor: "grab", color: "var(--text-muted)", opacity: 0.4 }}
             onMouseDown={onHeaderMouseDown}
           >
             <GripVertical size={11} />
           </div>
+        ) : (
+          <button type="button" className="tm-card-grip tm-favorite-grip"
+            aria-label={`Move ${label.replace(/\s+/g, " ")} in Favorites`}
+            title="Drag to reorder Favorites or use the left and right arrow keys">
+            <GripVertical size={14} aria-hidden />
+          </button>
         )}
         <span
           className="shrink-0 text-[9px] font-black uppercase tracking-widest leading-tight whitespace-pre-line"
@@ -14504,7 +13879,8 @@ function BlankPanel({ area, label, style, onExpand, badge, subtitle, subtitle2, 
         >
           {label}
         </span>
-        <div className="flex-1 flex flex-col items-center justify-center px-2 gap-0.5">
+        <div className="tm-card-headline flex-1 flex flex-col items-center justify-center px-2 gap-0.5"
+          title={indicatorId && subtitle ? [subtitle, subtitle2].filter(Boolean).join(" · ") : undefined}>
           {subtitle && (
             <span className="text-[11px] font-semibold leading-none" style={{ color: "var(--text-secondary)" }}>
               {subtitle}
@@ -14516,10 +13892,11 @@ function BlankPanel({ area, label, style, onExpand, badge, subtitle, subtitle2, 
             </span>
           )}
         </div>
-        {badge && <div className="shrink-0 flex items-center mr-1">{badge}</div>}
+        {badge && <div className="tm-card-badge shrink-0 flex items-center mr-1">{badge}</div>}
         {headerActions && <div className="shrink-0 flex items-center mr-1">{headerActions}</div>}
         <button
           onClick={onExpand}
+          aria-label={`Expand ${label.replace(/\s+/g, " ")}`}
           className="flex items-center justify-center shrink-0 w-5 h-5 rounded-md ml-2"
           style={{
             background: "rgba(255,255,255,0.05)",
@@ -14604,8 +13981,8 @@ function isFtmoRestricted(ev: EconomicEvent): boolean {
   return keywords.some(kw => title.includes(kw));
 }
 
-function EconomicCalendarPanelImpl({ events, loading, impactFilter, restrictedOnly, filterByInstrument, pair }: {
-  events: EconomicEvent[]; loading: boolean; impactFilter: Set<CalendarImpact>; restrictedOnly: boolean;
+function EconomicCalendarPanelImpl({ events, status, impactFilter, restrictedOnly, filterByInstrument, pair }: {
+  events: EconomicEvent[]; status: CalendarStatus; impactFilter: CalendarImpact[]; restrictedOnly: boolean;
   filterByInstrument: boolean; pair: string;
 }) {
   const pairCurrencies = relevantNewsCurrencies(pair);
@@ -14614,13 +13991,16 @@ function EconomicCalendarPanelImpl({ events, loading, impactFilter, restrictedOn
   // Crude Oil Inventories is Low), so requiring the matching impact box to
   // also be checked made it trivially easy to filter restricted events out
   // by accident.
-  const calendarHorizonMs = Date.now() + 9 * 24 * 60 * 60 * 1000;
-  const filtered = events.filter(ev => {
-    const evTime = new Date(ev.date).getTime();
-    return (!isNaN(evTime) && evTime >= Date.now() && evTime <= calendarHorizonMs)
-      && (restrictedOnly
+  const now = Date.now();
+  const calendarHorizonMs = now + 9 * 24 * 60 * 60 * 1000;
+  const upcoming = events.filter(ev => {
+    const evTime = Date.parse(ev.date);
+    return evTime >= now && evTime <= calendarHorizonMs;
+  });
+  const filtered = upcoming.filter(ev => {
+    return (restrictedOnly
         ? isFtmoRestricted(ev)
-        : (!(CALENDAR_IMPACTS as readonly string[]).includes(ev.impact) || impactFilter.has(ev.impact as CalendarImpact)))
+        : (!(CALENDAR_IMPACTS as readonly string[]).includes(ev.impact) || impactFilter.includes(ev.impact as CalendarImpact)))
       && (!filterByInstrument || pairCurrencies.includes(ev.country?.toUpperCase()));
   });
 
@@ -14637,10 +14017,18 @@ function EconomicCalendarPanelImpl({ events, loading, impactFilter, restrictedOn
   });
 
   return (
-    <div style={{ height: "100%", overflowY: "auto", paddingBottom: 4 }}>
-        {filtered.length === 0 && !loading && (
-          <div style={{ padding: "20px 12px", fontSize: 11, color: "var(--text-muted)", textAlign: "center", lineHeight: 1.5 }}>
-            No calendar events loaded.<br />Check network access.
+    <div ref={useWorkspaceScroll("calendar", filtered.length > 0)} style={{ height: "100%", overflowY: "auto", paddingBottom: 4 }}>
+        {(status === "unavailable" || status === "rateLimited") && (
+          <div role="status" style={{ padding: "10px 12px", fontSize: 11, color: "var(--text-secondary)", lineHeight: 1.5 }}>
+            {status === "rateLimited" ? "Calendar provider is limiting requests." : "Calendar refresh failed."}
+            {upcoming.length > 0 && " Showing saved data."} Retrying automatically.
+          </div>
+        )}
+        {filtered.length === 0 && (status === "loading" || status === "ready" || upcoming.length > 0) && (
+          <div role="status" style={{ padding: "20px 12px", fontSize: 11, color: "var(--text-muted)", textAlign: "center", lineHeight: 1.5 }}>
+            {status === "loading" ? "Loading calendar…"
+              : upcoming.length > 0 ? "No upcoming events match your filters. Adjust the calendar settings to see more."
+              : "No upcoming events remain in this week’s calendar."}
           </div>
         )}
         {dayGroups.map((group, gi) => {
@@ -14737,21 +14125,20 @@ function EconomicCalendarPanelImpl({ events, loading, impactFilter, restrictedOn
 const EconomicCalendarPanel = memo(EconomicCalendarPanelImpl);
 
 function NewsAndCalendarPanelImpl({
-  news, newsLoading, pair, calendarEvents, calendarLoading,
+  news, newsLoading, pair, calendarEvents, calendarStatus,
 }: {
   news: NewsArticle[]; newsLoading: boolean; pair: string;
-  calendarEvents: EconomicEvent[]; calendarLoading: boolean;
+  calendarEvents: EconomicEvent[]; calendarStatus: CalendarStatus;
 }) {
-  const [tab, setTab] = useState<"news" | "calendar" | "trade">("calendar");
+  const [tab, setTab] = useWorkspaceChoice("analytics.tab", "calendar", ["news", "calendar", "trade"] as const);
 
-  const [impactFilter, setImpactFilter] = useState<Set<CalendarImpact>>(new Set(["High"]));
+  const [impactFilter, setImpactFilter] = useWorkspaceState<CalendarImpact[]>("analytics.impacts", ["High"],
+    v => Array.isArray(v) ? CALENDAR_IMPACTS.filter(impact => v.includes(impact)) : undefined);
   const toggleImpact = (imp: CalendarImpact) => setImpactFilter(prev => {
-    const next = new Set(prev);
-    if (next.has(imp)) next.delete(imp); else next.add(imp);
-    return next;
+    return prev.includes(imp) ? prev.filter(i => i !== imp) : [...prev, imp];
   });
-  const [restrictedOnly, setRestrictedOnly] = useState(false);
-  const [filterByInstrument, setFilterByInstrument] = useState(false);
+  const [restrictedOnly, setRestrictedOnly] = useWorkspaceFlag("analytics.restrictedOnly", false);
+  const [filterByInstrument, setFilterByInstrument] = useWorkspaceFlag("analytics.filterByInstrument", false);
 
   // Settings popover (impact filter) — portaled + fixed-positioned like the
   // Reversal/Indicators popovers. Lives in the tab strip so it's in line with
@@ -14832,7 +14219,7 @@ function NewsAndCalendarPanelImpl({
           </div>
           <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
             {CALENDAR_IMPACTS.map(imp => {
-              const on = impactFilter.has(imp);
+              const on = impactFilter.includes(imp);
               const color = IMPACT_COLORS[imp];
               return (
                 <button key={imp} onClick={() => toggleImpact(imp)} style={{
@@ -14891,7 +14278,7 @@ function NewsAndCalendarPanelImpl({
         {tab === "news"
           ? <ForexNewsPanel news={news} loading={newsLoading} pair={pair} />
           : tab === "calendar"
-          ? <EconomicCalendarPanel events={calendarEvents} loading={calendarLoading} impactFilter={impactFilter} restrictedOnly={restrictedOnly} filterByInstrument={filterByInstrument} pair={pair} />
+          ? <EconomicCalendarPanel events={calendarEvents} status={calendarStatus} impactFilter={impactFilter} restrictedOnly={restrictedOnly} filterByInstrument={filterByInstrument} pair={pair} />
           : <TradeTabPanel pair={pair} />}
       </div>
     </div>
@@ -14905,7 +14292,7 @@ const NewsAndCalendarPanel = memo(NewsAndCalendarPanelImpl);
 function ForexNewsPanel({ news, loading, pair }: { news: NewsArticle[]; loading: boolean; pair: string }) {
   return (
     <div style={{ display: "flex", flexDirection: "column", height: "100%" }}>
-      <div style={{ flex: 1, overflowY: "auto", padding: "4px 0" }}>
+      <div ref={useWorkspaceScroll("news", news.length > 0)} style={{ flex: 1, overflowY: "auto", padding: "4px 0" }}>
         {news.length === 0 && !loading && (
           <div style={{ padding: "20px 12px", fontSize: 11, color: "var(--text-muted)", textAlign: "center", lineHeight: 1.5 }}>
             No news loaded.<br />Check network access.
@@ -14977,18 +14364,9 @@ const WrPanelBody                  = memo(WrPanelBodyImpl);
 const PivotPanelBody               = memo(PivotPanelBodyImpl);
 const VolumePanelBody              = memo(VolumePanelBodyImpl);
 const KeltPanelBody                = memo(KeltPanelBodyImpl);
-const AiSynthesisPanelBody         = memo(AiSynthesisPanelBodyImpl);
 const RegimePanelBody              = memo(RegimePanelBodyImpl);
 const CandleContextPanelBody       = memo(CandleContextPanelBodyImpl);
 const StackPanelBody               = memo(StackPanelBodyImpl);
-const MacdStackPanelBody           = memo(MacdStackPanelBodyImpl);
-const EmaStackPanelBody            = memo(EmaStackPanelBodyImpl);
-const Ema200StackPanelBody         = memo(Ema200StackPanelBodyImpl);
-const AdxStackPanelBody            = memo(AdxStackPanelBodyImpl);
-const RsiStackPanelBody            = memo(RsiStackPanelBodyImpl);
-const SqueezeStackPanelBody        = memo(SqueezeStackPanelBodyImpl);
-const CciStackPanelBody            = memo(CciStackPanelBodyImpl);
-const MarketStructureStackPanelBody = memo(MarketStructureStackPanelBodyImpl);
 
 // Quad View default confirmation set — per primary instrument, which 3
 // other instruments best corroborate whether a move is broad/genuine rather
@@ -15074,9 +14452,8 @@ const QUAD_CONFIRMATION_SET: Record<string, [string, string, string]> = {
 };
 
 export function AnalyticsV3() {
-  const { analysisResult, sheetRows } = useAnalytics();
+  const { analysisResult, sheetRows: loadedSheetRows } = useAnalytics();
   const [, setError]       = useState<string | null>(null);
-  const [synthesis, setSynthesis] = useState<Synthesis | null>(null);
   // Lets a Sidebar favorite click switch this page to the requested pair
   // without prop-drilling through AppShell. AppShell actually unmounts this
   // page on every navigation away, so a favorite clicked from elsewhere
@@ -15087,35 +14464,16 @@ export function AnalyticsV3() {
   // getLastChartSelection() used to be called separately for each field.
   const [savedChartSelection] = useState(() => getLastChartSelection());
   const [selectedPair, setSelectedPair] = useState(() => pairSelectionEvents.consume() ?? savedChartSelection?.pair ?? "EUR/USD");
-  const [aisRowCollapsed, setAisRowCollapsed] = useState(true);
-  const [belowChartCollapsed, setBelowChartCollapsed] = useState(true);
-  const [rightOfChartCollapsed, setRightOfChartCollapsed] = useState(false);
-  // Quad View state declared here (rather than down by the rest of the Quad
-  // View logic below) so the "effective collapsed" derivations right after
-  // it can see it — Quad View always forces every panel around the chart
-  // hidden, regardless of these three booleans' own persisted values (see
-  // effectiveAisRowCollapsed etc.).
-  const [quadView, setQuadView] = useState(false);
-  const allPanelsCollapsed = aisRowCollapsed && belowChartCollapsed && rightOfChartCollapsed;
-  // "Effective" — what the layout should actually behave as, folding in
-  // Quad View's always-collapsed requirement on top of the raw toggle state.
-  // Using these (not the raw booleans) for every SIZING calculation below
-  // means the "collapse panels around chart" button can't desync the quad
-  // grid's dimensions even if something still flips the raw state while
-  // Quad View is active.
-  const effectiveAisRowCollapsed      = quadView || aisRowCollapsed;
+  const [belowChartCollapsed, setBelowChartCollapsed] = useWorkspaceFlag("analytics.belowChartCollapsed", true);
+  const [rightOfChartCollapsed, setRightOfChartCollapsed] = useWorkspaceFlag("analytics.rightOfChartCollapsed", false);
+  const [quadView, setQuadView] = useWorkspaceFlag("analytics.quadView", false);
+  const allPanelsCollapsed = belowChartCollapsed && rightOfChartCollapsed;
+  // Quad View always fills the workspace regardless of the panel preferences.
   const effectiveBelowChartCollapsed  = quadView || belowChartCollapsed;
   const effectiveRightOfChartCollapsed = quadView || rightOfChartCollapsed;
-  // The AI Synthesis/Alerts row is a fixed 160px block + 10px padding-bottom.
-  // Collapsing it should grow the chart by exactly that freed height. It
-  // can't be done via flex-grow on the chart row (like belowChartCollapsed
-  // does) because the below-chart panels sibling is still mounted and
-  // doesn't shrink — competing for space that way collapses the chart to 0.
-  const chartHeightBoost = effectiveAisRowCollapsed ? 170 : 0;
 
   // News/Calendar panel must bottom-align with the chart regardless of the
-  // chart's actual rendered height (fixed 480/+boost, or 100% when
-  // belowChartCollapsed) — measured via ResizeObserver rather than computed
+  // chart's actual rendered height, measured via ResizeObserver rather than computed
   // from font/line-height assumptions, since CSS percentage-height can't
   // cross the chart-row's own content-driven (auto) height cleanly.
   const [chartColHeight, setChartColHeight] = useState<number | null>(null);
@@ -15140,14 +14498,16 @@ export function AnalyticsV3() {
 
   const toggleAllPanels = useCallback(() => {
     const collapse = !allPanelsCollapsed;
-    setAisRowCollapsed(collapse);
     setBelowChartCollapsed(collapse);
     setRightOfChartCollapsed(collapse);
     sidebarEvents.setCollapsed(collapse);
   }, [allPanelsCollapsed]);
+  const [alertPair, setAlertPair] = useState<string | null>(null);
   const [alerts, setAlerts] = useState<Alert[]>([]);
+  const nativeAlertsOnly = usesMacSystemAlerts();
   const [toasts, setToasts] = useState<AlertToast[]>([]);
   const seenStatuses = useRef<Record<string, string>>({});
+  const seenLevelHits = useRef<Record<string, number>>({});
   // Alerts with local edits not yet flushed to alerts.json — the Save button
   // per row lights up while its id is in here. Mirrored into a ref so the
   // 10s poll below (fixed empty deps, reads via refs) can skip overwriting
@@ -15158,7 +14518,7 @@ export function AnalyticsV3() {
   const [newsItems, setNewsItems]     = useState<NewsArticle[]>([]);
   const [newsLoading, setNewsLoading] = useState(false);
   const [calendarEvents, setCalendarEvents]   = useState<EconomicEvent[]>([]);
-  const [calendarLoading, setCalendarLoading] = useState(false);
+  const [calendarStatus, setCalendarStatus] = useState<CalendarStatus>("loading");
   // Every economic event ever persisted (see get_stored_economic_events) —
   // separate from calendarEvents (which is just the live feed's current
   // Sun-Sat window). This is what lets the News indicator's surprise
@@ -15169,27 +14529,47 @@ export function AnalyticsV3() {
   // sync_treasury_auctions/get_stored_treasury_auctions) — a separate
   // pipeline from calendarEvents/storedEconomicEvents.
   const [treasuryAuctions, setTreasuryAuctions] = useState<TreasuryAuction[]>([]);
-  const [livePrice, setLivePrice]     = useState<number | null>(null);
-  const [priceError, setPriceError]   = useState<string | null>(null);
+  const [quote, setQuote] = useState<{ pair: string; price: number | null; error?: string }>();
+  const livePrice = quote?.pair === selectedPair ? quote.price : null;
+  const priceError = quote?.pair === selectedPair ? quote.error : null;
 
-  function saveAlerts(list: Alert[]) {
-    alertsJsonPath
-      .then(path => invoke("write_text_file", { path, content: JSON.stringify(list, null, 2) }))
-      .catch(console.error);
+  function saveAlerts(updates: Alert[], deleted: string | null = null) {
+    // Only send changed rows. A preset may have been saved, or a hit recorded,
+    // since the last read of the shared file.
+    invoke("save_alert_changes", { updates, deleted }).catch(() => {
+      setToasts(prev => [...prev, {
+        toastId: crypto.randomUUID(), name: "Could not save alerts", instrument: selectedPair,
+        direction: "", price: 0, subtitle: "Check the TradeMirror folder and try again.",
+      }]);
+    });
+  }
+
+  function levelsChanged(levels: Alert[]) {
+    for (const a of levels) {
+      seenStatuses.current[a.id] = a.status;
+      seenLevelHits.current[a.id] ??= a.level_sequence ?? 0;
+    }
+    setAlerts(prev => {
+      const updated = new Map(levels.map(a => [a.id, a]));
+      const rows = prev.map(old => {
+        const row = updated.get(old.id);
+        if (!row) return old;
+        updated.delete(old.id);
+        return mergeLevel(row, dirtyAlertIdsRef.current.has(old.id) ? old : undefined);
+      });
+      return [...rows, ...updated.values()];
+    });
   }
 
   // Live price — poll every 5 s for the selected pair
-  useEffect(() => {
-    setLivePrice(null);
-    const poll = () => {
-      invoke<number>("get_live_price", { pair: selectedPair })
-        .then(p => { setLivePrice(p); setPriceError(null); })
-        .catch(e => setPriceError(String(e)));
-    };
-    poll();
-    const id = setInterval(poll, 5000);
-    return () => clearInterval(id);
-  }, [selectedPair]);
+  useEffect(() => watchChartData(
+    () => invoke<number>("get_live_price", { pair: selectedPair }),
+    price => setQuote({ pair: selectedPair, price }),
+    5_000,
+    error => setQuote(prev => ({
+      pair: selectedPair, price: prev?.pair === selectedPair ? prev.price : null, error: String(error),
+    })),
+  ), [selectedPair]);
 
   // Forex news — fetch on mount then every 60 s
   useEffect(() => {
@@ -15205,61 +14585,32 @@ export function AnalyticsV3() {
     return () => clearInterval(id);
   }, []);
 
-  // Economic calendar — fetch on mount then every 5 min. Slower cadence than
-  // news: the unofficial feed rate-limits, and scheduled events don't need
-  // second-by-second freshness the way headlines do.
-  //
-  // The unofficial feed occasionally fails/hangs on the very first request
-  // after a cold app launch (network interface not fully up yet). Without a
-  // fast retry, a failed first attempt just sat there until the next full
-  // 5-minute interval tick — which read as "the calendar takes 5 minutes to
-  // load". Two fixes: (1) seed the panel instantly from the last successful
-  // fetch, cached to disk, so there's always *something* on screen while a
-  // fresh fetch is in flight; (2) retry quickly (15s) on failure instead of
-  // waiting for the next scheduled poll.
+  // The provider only serves this week. Keep chart history separate from
+  // the live calendar so past releases remain available for news markers.
   useEffect(() => {
-    economicCalendarCachePath
-      .then(path => invoke<string>("read_credentials_file", { path }))
-      .then(content => setCalendarEvents(JSON.parse(content)))
-      .catch(() => {});
-
-    // Persisted history (see get_economic_calendar's save-on-poll and the
-    // economic_events table it writes to) — loaded once here and refreshed
-    // after each successful live poll below, since that's the only thing
-    // that ever adds new rows to it.
+    let historyRequest = 0;
     const loadStored = () => {
+      const request = ++historyRequest;
       invoke<EconomicEvent[]>("get_stored_economic_events")
-        .then(setStoredEconomicEvents)
+        .then(items => { if (request === historyRequest) setStoredEconomicEvents(items); })
         .catch(() => {});
     };
     loadStored();
 
-    let retryId: ReturnType<typeof setTimeout> | null = null;
-    let retryDelay = 15_000;
-    const load = () => {
-      setCalendarLoading(true);
-      invoke<EconomicEvent[]>("get_economic_calendar")
-        .then(items => {
-          retryDelay = 15_000;
-          setCalendarEvents(items);
-          economicCalendarCachePath
-            .then(path => invoke("write_text_file", { path, content: JSON.stringify(items) }))
-            .catch(console.error);
-          loadStored();
-        })
-        // Back off on repeated failure (e.g. the feed's own rate limit)
-        // instead of hammering it every 15s indefinitely, which is exactly
-        // what trips that rate limit in the first place. Caps at the normal
-        // 5-minute poll cadence.
-        .catch(() => {
-          retryId = setTimeout(load, retryDelay);
-          retryDelay = Math.min(retryDelay * 2, 5 * 60_000);
-        })
-        .finally(() => setCalendarLoading(false));
-    };
-    load();
-    const id = setInterval(load, 5 * 60_000);
-    return () => { clearInterval(id); if (retryId) clearTimeout(retryId); };
+    const stop = startCalendarSync({
+      readCache: async () => invoke<string>("read_credentials_file", { path: await economicCalendarCachePath }),
+      fetchEvents: () => invoke<EconomicEvent[]>("get_economic_calendar"),
+      onStatus: setCalendarStatus,
+      onEvents: (items, source) => {
+        setCalendarEvents(items);
+        if (source === "cache") return;
+        economicCalendarCachePath
+          .then(path => invoke("write_text_file", { path, content: JSON.stringify(items) }))
+          .catch(console.error);
+        loadStored();
+      },
+    });
+    return () => { stop(); historyRequest++; };
   }, []);
 
   // Treasury auctions — sync on mount then every 30 min (auctions happen at
@@ -15305,31 +14656,60 @@ export function AnalyticsV3() {
       .then(path => invoke<string>("read_credentials_file", { path }))
       .then(content => {
         const loaded = JSON.parse(content) as Alert[];
-        loaded.forEach(a => { seenStatuses.current[a.id] = a.status; });
+        loaded.forEach(a => {
+          seenStatuses.current[a.id] = a.status;
+          if (a.level_key) seenLevelHits.current[a.id] = a.level_sequence ?? 0;
+        });
         setAlerts(loaded);
       })
       .catch(() => setAlerts([]));
   }, []);
 
-  // Poll alerts.json every 10 s for status changes → in-app notification + sound
+  // Keep the bell, counts and edits current on both profiles. On MacBook
+  // the native companion delivers hits even when this page is closed.
   useEffect(() => {
     const poll = () => {
       alertsJsonPath
         .then(path => invoke<string>("read_credentials_file", { path }))
-        .then(content => {
+        .then(async content => {
           const loaded = JSON.parse(content) as Alert[];
           const newToasts: AlertToast[] = [];
+          const triggered: Alert[] = [];
+
+          // Presets keep watching. Read the log only after a new hit, so two
+          // touches between polls (or either side of 6 PM) both get a toast.
+          const changed = new Map(loaded.filter(a => a.level_key &&
+            (a.level_sequence ?? 0) > (seenLevelHits.current[a.id] ?? 0)).map(a => [a.id, a]));
+          if (!nativeAlertsOnly && changed.size) {
+            const log = await invoke<string>("read_credentials_file", { path: await alertLogPath })
+              .then(raw => JSON.parse(raw) as LevelHit[]).catch(() => [] as LevelHit[]);
+            for (const hit of log) {
+              const row = changed.get(hit.alert_id);
+              if (!row || !hit.level_sequence || hit.level_sequence <= (seenLevelHits.current[row.id] ?? 0) ||
+                  hit.level_sequence > (row.level_sequence ?? 0)) continue;
+              seenLevelHits.current[row.id] = hit.level_sequence;
+              if (!hit.notifications.in_app) continue;
+              triggered.push({ ...row, notifications: hit.notifications });
+              newToasts.push({
+                toastId: crypto.randomUUID(), name: hit.title, subtitle: hit.body,
+                instrument: row.instrument, direction: row.direction, price: hit.alert_price,
+              });
+            }
+          }
 
           loaded.forEach(a => {
             const prev = seenStatuses.current[a.id];
-            if (prev === "watching" && a.status === "triggered" && a.notifications.in_app) {
+            if (!nativeAlertsOnly && prev === "watching" && a.status === "triggered" && a.notifications.in_app) {
+              triggered.push(a);
               newToasts.push({
                 toastId: crypto.randomUUID(),
                 name: a.name,
                 instrument: a.instrument,
                 direction: a.direction,
                 price: a.price,
-                subtitle: a.direction === "sd_reversal" && a.sdReversalConfig
+                subtitle: a.direction === "touches" && a.touch_approach
+                  ? `${a.touch_approach} · ${a.instrument.replace("_", "/")} · Level ${a.price} · Price ${a.last_hit_price}`
+                  : a.direction === "sd_reversal" && a.sdReversalConfig
                   ? `${a.instrument.replace("_", "/")} · ${a.sdReversalConfig.side === "bullish" ? "Bullish" : "Bearish"} ${SD_REVERSAL_TIER_LABELS[a.sdReversalConfig.tier].reversalTf} reversal in ${SD_REVERSAL_TIER_LABELS[a.sdReversalConfig.tier].zoneTfLabel} ${a.sdReversalConfig.side === "bullish" ? "Demand" : "Supply"} zone`
                     + (a.sd_reversal_closed_at_utc
                         ? ` · closed ${new Date(a.sd_reversal_closed_at_utc).toLocaleString("en-US", { timeZone: "America/New_York", hour: "numeric", minute: "2-digit" })} ET`
@@ -15341,22 +14721,27 @@ export function AnalyticsV3() {
           });
 
           if (newToasts.length > 0) {
-            // Play the sound of the first triggered alert (or chime as fallback)
-            const triggeredAlert = loaded.find(a => newToasts.some(t => t.name === a.name));
-            playAlertSound((triggeredAlert?.sound as AlertSound) ?? "chime");
+            void playToastSound(triggered);
             setToasts(prev => [...prev, ...newToasts]);
           }
 
-          // Alerts with unsaved local edits keep their in-memory version —
-          // otherwise this 10s refresh would silently overwrite an edit the
-          // user hasn't clicked Save on yet with the stale copy on disk.
+          // Keep the local draft, but always refresh engine-owned fields. An
+          // alert can fire while its settings are being edited.
           const dirty = dirtyAlertIdsRef.current;
           if (dirty.size === 0) {
             setAlerts(loaded);
           } else {
             setAlerts(prev => {
               const prevById = new Map(prev.map(a => [a.id, a]));
-              return loaded.map(a => dirty.has(a.id) ? (prevById.get(a.id) ?? a) : a);
+              return loaded.map(a => {
+                const draft = dirty.has(a.id) && prevById.get(a.id);
+                if (a.level_key && draft) return mergeLevel(a, draft);
+                return draft ? {
+                  ...draft, active: a.active, status: a.status, triggered_at_utc: a.triggered_at_utc,
+                  last_hit_price: a.last_hit_price, touch_approach: a.touch_approach,
+                  sd_reversal_closed_at_utc: a.sd_reversal_closed_at_utc,
+                } : a;
+              });
             });
           }
         })
@@ -15365,7 +14750,7 @@ export function AnalyticsV3() {
 
     const id = setInterval(poll, 10_000);
     return () => clearInterval(id);
-  }, []);
+  }, [nativeAlertsOnly]);
 
   // RSI/RSI×MACD Cross evaluation used to run here too (60s poll against
   // getStackCandles), in addition to price_alert.py's own 60s poll against
@@ -15374,40 +14759,52 @@ export function AnalyticsV3() {
   // 60s cadence against the same alerts.json could both observe a
   // still-"watching" alert in the same window and both fire — a duplicate
   // Telegram message for one trigger. price_alert.py is the only evaluator
-  // now, for every direction (above/below/crosses/rsi/rsi_macd_cross), and
-  // it's the one that also runs with the app closed. The 10s poll below
-  // still turns whatever it writes into an in-app toast when the app is open.
+  // now, including price touches. The app supervises its lifetime and
+  // the poll above turns recorded hits into in-app toasts on Desktop.
 
-  function createAlert() {
+  // Same condition as the alert engine's is_active_untriggered.
+  function hasActiveAlerts(pair: string) {
+    const instrument = pair.replace("/", "_");
+    return alerts.some(a => a.instrument === instrument && a.active === true && a.status === "watching");
+  }
+
+  function createAlert(instrument: string) {
     const next: Alert = {
       id:              crypto.randomUUID(),
       name:            "New Alert",
-      instrument:      selectedPair.replace("/", "_"),
+      instrument,
       direction:       "above",
       price:           0,
       active:          true,
       status:          "watching",
-      notifications:   { in_app: true, telegram: true },
+      notifications:   { in_app: true, telegram: true, ...(nativeAlertsOnly ? { mac: true } : {}) },
       sound:           "chime",
       created_at_utc:  new Date().toISOString(),
       triggered_at_utc: null,
       last_hit_price:  null,
     };
-    const updated = [...alerts, next];
-    setAlerts(updated);
-    saveAlerts(updated);
+    seenStatuses.current[next.id] = next.status;
+    setAlerts(prev => [...prev, next]);
+    saveAlerts([next]);
   }
 
-  function sendTestNotification() {
-    setToasts(prev => [...prev, {
-      toastId: crypto.randomUUID(),
-      name: "Test Notification",
-      instrument: selectedPair.replace("/", "_"),
-      direction: "test",
-      price: 0,
-    }]);
-    playAlertSound("chime");
-    invoke("send_test_notification")
+  function sendTestNotification(instrument: string) {
+    // Simulate a second touch without writing to the alert store or hit log.
+    const pair = instrument.replace("_", "/");
+    const level = alerts.find(a => a.instrument === instrument && a.level_key === "Yesterday High" &&
+      a.status === "watching" && a.active && !a.level_refresh_pending);
+    const sample = level?.price ?? (pair === selectedPair ? livePrice ?? latestRow?.close : null) ?? 100;
+    const price = Number(sample.toFixed(8));
+    const title = `${pair} · Yesterday High · 2nd touch`;
+    const body = `From below · Level ${price} · Price ${price}`;
+    if (!nativeAlertsOnly) {
+      setToasts(prev => [...prev, {
+        toastId: crypto.randomUUID(), name: title, subtitle: body,
+        instrument, direction: "test", price,
+      }]);
+      void playToastSound([{ notifications: { mac: true } }]);
+    }
+    invoke("send_test_notification", { title, body })
       .catch((e: unknown) => {
         setToasts(prev => [...prev, {
           toastId: crypto.randomUUID(),
@@ -15428,25 +14825,20 @@ export function AnalyticsV3() {
     setDirtyAlertIds(prev => prev.has(id) ? prev : new Set(prev).add(id));
   }
 
-  // alerts.json holds every alert in one array, so a save always flushes the
-  // whole current list — there's no way to persist just one alert's row in
-  // isolation. Saving from any row therefore clears every alert's dirty flag,
-  // not only the one clicked.
+  // Preserve the existing Save behavior for all pending edits.
   function saveAlert() {
-    setAlerts(prev => { saveAlerts(prev); return prev; });
+    saveAlerts(alerts.filter(a => dirtyAlertIds.has(a.id)));
     setDirtyAlertIds(new Set());
   }
 
   function deleteAlert(id: string) {
-    setAlerts(prev => {
-      const next = prev.filter(a => a.id !== id);
-      saveAlerts(next);
-      return next;
-    });
+    setAlerts(prev => prev.filter(a => a.id !== id));
+    saveAlerts([], id);
     setDirtyAlertIds(prev => prev.has(id) ? (() => { const n = new Set(prev); n.delete(id); return n; })() : prev);
   }
-  const [expanded, setExpanded] = useState<PanelMeta | null>(null);
-  const CHART_TFS = ["1W", "1D", "4H", "1H", "15M", "5M", "1M"] as const;
+  const [expandedId, setExpandedId] = useWorkspaceState<string | null>("analytics.expanded", null,
+    id => PANELS.find(panel => panel.id === id)?.id);
+  const expanded = PANELS.find(panel => panel.id === expandedId);
   const [chartTf, setChartTf] = useState<"1W" | "1D" | "4H" | "1H" | "15M" | "5M" | "1M">(() => {
     const saved = savedChartSelection?.chartTf;
     return (CHART_TFS as readonly string[]).includes(saved ?? "") ? (saved as typeof CHART_TFS[number]) : "1D";
@@ -15460,27 +14852,20 @@ export function AnalyticsV3() {
   // the single chart. Slot 0 seeds from the currently charted pair the first
   // time Quad View is opened; every slot (including 0) is then freely
   // reassignable per-tile via that tile's own InstrumentPicker. Instrument
-  // choice is remembered across restarts; the on/off toggle itself is not.
-  // (quadView itself is declared earlier, alongside the panel-collapse state
-  // it interacts with — see effectiveAisRowCollapsed etc.)
+  // choice, layout and lock state are remembered across restarts.
   const [quadPairs, setQuadPairsState] = useState<[string, string, string, string]>(() => getQuadPairs());
   // The whole 2x2 grid — Snapshot lives only on the top-right tile (slot 1)
   // but captures this entire element, not just that tile's own chart.
   const quadGridRef = useRef<HTMLDivElement>(null);
   // Quad View lock — the primary tile's toolbar drives all 4 while locked
-  // (see quadSyncEvents inside PriceHistoryChart). On by default; not
-  // persisted, same as quadView itself.
-  const [quadLocked, setQuadLocked] = useState(true);
+  // (see quadSyncEvents inside PriceHistoryChart). On by default.
+  const [quadLocked, setQuadLocked] = useWorkspaceFlag("analytics.quadLocked", true);
   const toggleQuadLocked = useCallback(() => setQuadLocked(v => !v), []);
   const toggleQuadView = useCallback(() => {
     setQuadView(v => {
       const next = !v;
       if (next) {
-        // Entering Quad View collapses the panels around the chart (the AI
-        // Synthesis/Alerts row above, the category panels below, and the
-        // price/news panel to the side) plus the app sidebar, so the 2x2
-        // grid gets full space.
-        setAisRowCollapsed(true);
+        // Collapse the indicator groups, side panel and sidebar for Quad View.
         setBelowChartCollapsed(true);
         setRightOfChartCollapsed(true);
         sidebarEvents.setCollapsed(true);
@@ -15533,10 +14918,19 @@ export function AnalyticsV3() {
   // (after selectPair is defined, so it's the quad-aware handler, not the
   // raw setter) so a favorite pick also re-targets Quad View when it's on.
   useEffect(() => pairSelectionEvents.subscribe((pair) => selectPair(pair)), [selectPair]);
-  const close = useCallback(() => setExpanded(null), []);
+  const close = useCallback(() => setExpandedId(null), []);
+
+  const [favorites, setFavorites] = useState(() => getFavoriteIndicators(INDICATOR_IDS));
+  const saveFavorites = (next: string[]) => {
+    setFavorites(next);
+    setFavoriteIndicators(next);
+  };
+  const toggleFavorite = (id: string) => {
+    saveFavorites(favorites.includes(id) ? favorites.filter(favorite => favorite !== id) : [...favorites, id]);
+  };
 
   // ── Panel drag-and-drop (mouse-event based — avoids HTML5 DnD cursor issues) ─
-  const [panelOrder,    setPanelOrder]    = useState<string[]>(() => getAnalyticsPanelOrder(INITIAL_PANEL_ORDER));
+  const [panelOrder,    setPanelOrder]    = useState<string[]>(() => getAnalyticsPanelOrder(INDICATOR_IDS, EXTRA_STACK_IDS));
   const [draggingSlot,  setDraggingSlot]  = useState<number | null>(null);
   const [dragOverSlot,  setDragOverSlot]  = useState<number | null>(null);
   const panelEls = useRef<Map<number, HTMLDivElement>>(new Map());
@@ -15547,7 +14941,6 @@ export function AnalyticsV3() {
   }, []);
 
   const startPanelDrag = useCallback((slotIdx: number, e: React.MouseEvent) => {
-    if (slotIdx < PINNED_SLOT_COUNT) return;
     e.preventDefault();
     setDraggingSlot(slotIdx);
   }, []);
@@ -15563,20 +14956,14 @@ export function AnalyticsV3() {
       return null;
     };
 
-    const spanOf = (slotIdx: number) =>
-      PANELS.find(p => p.id === panelOrder[slotIdx])?.span ?? 1;
-
-    const canSwap = (a: number, b: number) =>
-      a >= PINNED_SLOT_COUNT && b >= PINNED_SLOT_COUNT && spanOf(a) === spanOf(b);
-
     const onMove = (e: MouseEvent) => {
       const over = slotAt(e.clientX, e.clientY);
-      setDragOverSlot(over !== null && over !== draggingSlot && canSwap(draggingSlot, over) ? over : null);
+      setDragOverSlot(over !== draggingSlot ? over : null);
     };
 
     const onUp = (e: MouseEvent) => {
       const to = slotAt(e.clientX, e.clientY);
-      if (to !== null && to !== draggingSlot && canSwap(draggingSlot, to)) {
+      if (to !== null && to !== draggingSlot) {
         setPanelOrder(prev => {
           const next = [...prev];
           [next[draggingSlot], next[to]] = [next[to], next[draggingSlot]];
@@ -15596,27 +14983,31 @@ export function AnalyticsV3() {
     };
   }, [draggingSlot]);
 
+  const [sheetPair, setSheetPair] = useState<string>();
+  const sheetRows = sheetPair === selectedPair ? loadedSheetRows : NO_SHEET_ROWS;
+  const contentScroll = useWorkspaceScroll("analytics", !effectiveBelowChartCollapsed && sheetRows.length > 0);
   useEffect(() => {
+    let current = true;
     const loadCandles = () =>
       invoke<RawCandleV3[]>("get_candles_v3", { pair: selectedPair })
         .then(async candles => {
-          if (!candles.length) return;
+          if (!current || !candles.length) return;
           const last      = candles[candles.length - 1];
           const sheetRows = candles.map(mapToSheetRow);
           const lastRow   = sheetRows[sheetRows.length - 1];
 
-          // Composite scoring drives the AI Synthesis panel. Fall back to the
-          // static result if the backend isn't reachable (e.g. no OANDA key).
+          // The live analytics result also supplies the page-wide accent palette.
           let analysisResult = defaultAnalysisResult;
           try {
             const synth = await fetchSynthesis(selectedPair, "1D");
-            setSynthesis(synth);
+            if (!current) return;
             analysisResult = synthesisToAnalysisResult(synth, lastRow);
           } catch (err) {
-            setSynthesis(null);
+            if (!current) return;
             console.warn("Synthesis fetch failed, using fallback:", err);
           }
 
+          setSheetPair(selectedPair);
           setLiveAnalytics({
             eurusdSnapshot: mapToSnapshot(last),
             analysisResult,
@@ -15626,12 +15017,13 @@ export function AnalyticsV3() {
             sheetRows,
           });
         })
-        .catch(err => setError(String(err)));
+        .catch(err => { if (current) setError(String(err)); });
 
     // Always read from DB after sync resolves or fails — backend thread handles the sync.
     invoke<number>("sync_oanda_candles_v3", { pair: selectedPair })
-      .then(() => loadCandles())
-      .catch(() => loadCandles());
+      .catch(() => {})
+      .then(() => { if (current) return loadCandles(); });
+    return () => { current = false; };
   }, [selectedPair]);
 
 
@@ -15649,17 +15041,14 @@ export function AnalyticsV3() {
   // (matching the Strategies stack panels) so these headers, plus the
   // Session/Pivots panel bodies (which read iRows too), keep tracking live
   // price instead of going stale once loaded.
-  const [indicatorRows, setIndicatorRows] = useState<SheetRow[]>([]);
-  useEffect(() => {
-    let cancelled = false;
-    const load = () => getStackCandles(selectedPair, chartTf)
-      .then(candles => { if (!cancelled) setIndicatorRows(candles.map(mapToSheetRow)); })
-      .catch(() => {});
-    load();
-    const id = setInterval(load, 60_000);
-    return () => { cancelled = true; clearInterval(id); };
-  }, [selectedPair, chartTf]);
-  const iRows     = indicatorRows.length > 0 ? indicatorRows : sheetRows;
+  const [indicators, setIndicators] = useState<{ pair: string; tf: string; rows: SheetRow[] }>();
+  useEffect(() => watchChartData(
+    () => getStackCandles(selectedPair, chartTf),
+    candles => setIndicators({ pair: selectedPair, tf: chartTf, rows: candles.map(mapToSheetRow) }),
+    60_000,
+  ), [selectedPair, chartTf]);
+  const iRows = indicators?.pair === selectedPair && indicators.tf === chartTf && indicators.rows.length
+    ? indicators.rows : sheetRows;
 
   const latestRow   = iRows[iRows.length - 1];
   // Price panel is pinned to daily data (like Failure Swing) even though
@@ -15911,7 +15300,7 @@ export function AnalyticsV3() {
   const sessionBias = !latestRow || sheetRows.length < 2 ? "neutral"
     : (() => {
         const prev = sheetRows[sheetRows.length - 2];
-        const pct  = ((latestRow.close - prev.close) / prev.close) * 100;
+        const pct  = changePercent(latestRow.close, prev.close);
         return pct > 0.05 ? "bullish" : pct < -0.05 ? "bearish" : "neutral";
       })();
   const sessionScore = useMemo(() => {
@@ -16074,11 +15463,7 @@ export function AnalyticsV3() {
   const atrHeadline = iRows.length > 0 ? buildAtrAnalysis(iRows).headline : "";
   const atrBias = useMemo(() => {
     if (!latestRow || iRows.length < 3) return "neutral";
-    const recent20 = iRows.slice(-20);
-    const avg      = recent20.reduce((s, r) => s + r.atr14, 0) / recent20.length;
-    const ratio    = avg > 0 ? latestRow.atr14 / avg : 1;
-    const rising   = latestRow.atr14 > iRows[iRows.length - 2].atr14;
-    return ratio > 1.10 && rising ? "bullish" : ratio < 0.90 && !rising ? "bearish" : "neutral";
+    return atrReading(iRows).dir;
   }, [latestRow, iRows]);
   const atrScore = useMemo(() => {
     if (!latestRow || iRows.length < 3) return 0;
@@ -16131,7 +15516,7 @@ export function AnalyticsV3() {
   const msBadge         = makeMsBadge();
   const msBadgeExpanded = makeMsBadge(true);
 
-  const [regimeShowCandles, setRegimeShowCandles] = useState(false);
+  const [regimeShowCandles, setRegimeShowCandles] = useWorkspaceFlag("analytics.regimeShowCandles", false);
   const curRegimeState = useMemo<RegimeState>(() => {
     const seq = computeRegimeSequence(iRows);
     return seq[seq.length - 1] ?? "Ranging";
@@ -16298,13 +15683,13 @@ export function AnalyticsV3() {
   const avgpBias = useMemo(() => {
     if (iRows.length < 6) return "neutral";
     const idx = iRows.length - 1;
-    const roc5 = ((iRows[idx].close - iRows[idx - 5].close) / iRows[idx - 5].close) * 100;
+    const roc5 = changePercent(iRows[idx].close, iRows[idx - 5].close);
     return roc5 > 0.05 ? "bullish" : roc5 < -0.05 ? "bearish" : "neutral";
   }, [iRows]);
   const avgpScore = useMemo(() => {
     if (iRows.length < 6) return 0;
     const idx  = iRows.length - 1;
-    const roc5 = Math.abs(((iRows[idx].close - iRows[idx - 5].close) / iRows[idx - 5].close) * 100);
+    const roc5 = Math.abs(changePercent(iRows[idx].close, iRows[idx - 5].close));
     return Math.min(100, Math.round(roc5 * 20));
   }, [iRows]);
   const makeAvgpBadge = (large?: boolean) => (
@@ -16331,13 +15716,13 @@ export function AnalyticsV3() {
   const rocBias = useMemo(() => {
     if (iRows.length < 6) return "neutral" as const;
     const idx  = iRows.length - 1;
-    const roc5 = ((iRows[idx].close - iRows[idx - 5].close) / iRows[idx - 5].close) * 100;
+    const roc5 = changePercent(iRows[idx].close, iRows[idx - 5].close);
     return roc5 > 0.05 ? "bullish" as const : roc5 < -0.05 ? "bearish" as const : "neutral" as const;
   }, [iRows]);
   const rocScore = useMemo(() => {
     if (iRows.length < 6) return 0;
     const idx  = iRows.length - 1;
-    const roc5 = Math.abs(((iRows[idx].close - iRows[idx - 5].close) / iRows[idx - 5].close) * 100);
+    const roc5 = Math.abs(changePercent(iRows[idx].close, iRows[idx - 5].close));
     return Math.min(100, Math.round(roc5 * 20));
   }, [iRows]);
   const makeRocBadge = (large?: boolean) => (
@@ -16446,38 +15831,63 @@ export function AnalyticsV3() {
   const priceBadge         = makePriceBadge();
   const priceBadgeExpanded = makePriceBadge(true);
 
-  const aisHeadline    = `${analysisResult.direction} · ${analysisResult.confidence}% Confidence`;
-  const aisVerdictColor = analysisResult.direction === "LONG" ? "#60a5fa" : "#a78bfa";
-  const aisVerdictBg    = analysisResult.direction === "LONG" ? "rgba(96,165,250,0.12)"  : "rgba(167,139,250,0.12)";
-  const aisVerdictBd    = analysisResult.direction === "LONG" ? "rgba(96,165,250,0.30)"  : "rgba(167,139,250,0.30)";
-  const aisTooltip      = synthesis
-    ? `AI verdict: ${analysisResult.direction} ${analysisResult.confidence}% · Composite ${synthesis.composite.toFixed(0)}. `
-      + `Regime: ${synthesis.context.regime} · Volatility: ${synthesis.context.volatility}. `
-      + `MTF — D ${synthesis.multi_timeframe.daily.direction}/${Math.round(synthesis.multi_timeframe.daily.confidence)}%, `
-      + `H4 ${synthesis.multi_timeframe.h4.direction}/${Math.round(synthesis.multi_timeframe.h4.confidence)}%, `
-      + `H1 ${synthesis.multi_timeframe.h1.direction}/${Math.round(synthesis.multi_timeframe.h1.confidence)}% · `
-      + `Alignment ${Math.round(synthesis.multi_timeframe.alignment_score)}%.`
-    : `AI verdict: ${analysisResult.direction} with ${analysisResult.confidence}% confidence. Long score ${analysisResult.longScore} vs Short score ${analysisResult.shortScore}.`;
-  const makeAisBadge = (large?: boolean) => (
-    <HoverTooltip tip={aisTooltip}>
-      <span
-        className={`${large ? "text-[11px]" : "text-[8px]"} font-black uppercase rounded-full`}
-        style={{
-          color:         aisVerdictColor,
-          background:    aisVerdictBg,
-          border:        `1px solid ${aisVerdictBd}`,
-          boxShadow:     large ? `0 0 8px ${aisVerdictBd}, 0 0 16px ${aisVerdictBd}` : `0 0 6px ${aisVerdictBd}`,
-          letterSpacing: "0.10em",
-          padding:       large ? "4px 12px" : "2px 8px",
-          cursor:        "default",
-        }}
-      >
-        {analysisResult.direction} {analysisResult.confidence}%
-      </span>
-    </HoverTooltip>
+  // The Favorites strip handles its own ordering. Only originals register
+  // slots with the category grid's drag-and-drop handler.
+  const renderIndicator = (id: string, slotIdx?: number) => {
+    const p = PANELS.find(panel => panel.id === id);
+    if (!p) return slotIdx === undefined ? null : <div key={`eb${slotIdx}`} ref={setPanelRef(slotIdx)} />;
+    return (
+      <BlankPanel key={p.id} indicatorId={id} label={p.label} sub={p.sub}
+        style={{ height: 200 }}
+        isDragging={draggingSlot === slotIdx}
+        isDragOver={dragOverSlot === slotIdx}
+        containerRef={slotIdx === undefined ? undefined : setPanelRef(slotIdx)}
+        onHeaderMouseDown={slotIdx === undefined ? undefined : e => startPanelDrag(slotIdx, e)}
+        headerActions={<IndicatorStar indicator={p} favorites={favorites} onToggle={toggleFavorite} />}
+        badge={p.id === "price" ? priceBadge : p.id === "macd" ? macdBadge : p.id === "rsi9" ? rsiBadge : p.id === "rsi14" ? rsi14Badge : p.id === "moving-averages" ? maBadge : p.id === "keltner" ? keltBadge : p.id === "adx" ? adxBadge : p.id === "ichimoku" ? ichiBadge : p.id === "session" ? sessionBadge : p.id === "volume" ? volBadge : p.id === "pivots" ? pivotBadge : p.id === "cci" ? momBadge : p.id === "wr" ? wrBadge : p.id === "volatility" ? volaBadge : p.id === "avg-price" ? avgpBadge : p.id === "roc" ? rocBadge : p.id === "atr" ? atrBadge : p.id === "candle-context" ? cctxBadge : p.id === "failure-swing" ? fswBadge : p.id === "market-structure" ? msBadge : p.id === "regime" ? regimeBadge : undefined}
+        subtitle={p.id === "price" ? priceHeadline : p.id === "macd" ? macdHeadline : p.id === "rsi9" ? rsiHeadline : p.id === "rsi14" ? rsi14Headline : p.id === "moving-averages" ? maHeadline : p.id === "keltner" ? keltHeadline : p.id === "adx" ? adxHeadline : p.id === "ichimoku" ? ichiHeadline : p.id === "session" ? sessionHeadline : p.id === "volume" ? volHeadline : p.id === "pivots" ? pivotHeadline : p.id === "cci" ? momHeadline : p.id === "wr" ? wrHeadline : p.id === "volatility" ? volaHeadline : p.id === "avg-price" ? avgpHeadline : p.id === "roc" ? rocHeadline : p.id === "atr" ? atrHeadline : p.id === "failure-swing" ? fswHeadline : p.id === "candle-context" ? cctxHeadline : p.id === "market-structure" ? msHeadline : p.id === "regime" ? regimeHeadline : undefined}
+        subtitle2={p.id === "regime" ? regimeAlignmentInsight : undefined}
+        onExpand={() => setExpandedId(p.id)}>
+          {p.id === "price"           && <PricePanelBody        rows={sheetRows} />}
+          {p.id === "macd"            && <MacdPanelBody         pair={selectedPair} indicatorTf={chartTf} />}
+          {p.id === "rsi9"            && <RsiPanelBody          pair={selectedPair} indicatorTf={chartTf} />}
+          {p.id === "rsi14"           && <Rsi14PanelBody        pair={selectedPair} indicatorTf={chartTf} />}
+          {p.id === "moving-averages" && <MaPanelBody           pair={selectedPair} indicatorTf={chartTf} />}
+          {p.id === "keltner"         && <KeltPanelBody         pair={selectedPair} indicatorTf={chartTf} />}
+          {p.id === "adx"             && <AdxPanelBody          pair={selectedPair} indicatorTf={chartTf} />}
+          {p.id === "ichimoku"        && <IchiPanelBody         rows={sheetRows} />}
+          {p.id === "session"         && <SessionPanelBody      rows={iRows} />}
+          {p.id === "volume"          && <VolumePanelBody       pair={selectedPair} indicatorTf={chartTf} />}
+          {p.id === "pivots"          && <PivotPanelBody        rows={iRows} />}
+          {p.id === "cci"             && <CciPanelBody          pair={selectedPair} indicatorTf={chartTf} />}
+          {p.id === "wr"              && <WrPanelBody           pair={selectedPair} indicatorTf={chartTf} />}
+          {p.id === "volatility"      && <VolatilityPanelBody   pair={selectedPair} indicatorTf={chartTf} />}
+          {p.id === "avg-price"       && <AvgPricePanelBody     pair={selectedPair} indicatorTf={chartTf} />}
+          {p.id === "roc"             && <RocPanelBody          pair={selectedPair} indicatorTf={chartTf} />}
+          {p.id === "atr"             && <AtrPanelBody          pair={selectedPair} indicatorTf={chartTf} />}
+          {p.id === "squeeze"         && <SqueezePanelBody      pair={selectedPair} indicatorTf={chartTf} />}
+          {p.id === "failure-swing"   && <FailureSwingPanelBody  rows={sheetRows} pair={selectedPair} />}
+          {p.id === "candle-context"  && <CandleContextPanelBody    pair={selectedPair} indicatorTf={chartTf} />}
+          {p.id === "market-structure" && <MarketStructurePanelBody pair={selectedPair} indicatorTf={chartTf} />}
+          {p.id === "regime"          && <RegimePanelBody           pair={selectedPair} indicatorTf={chartTf} showCandles={regimeShowCandles} onToggleCandles={() => setRegimeShowCandles(v => !v)} />}
+          {renderStack(p.id, selectedPair)}
+      </BlankPanel>
+    );
+  };
+
+  // While the modal is open, keep notifications in its interactive layer.
+  const alertToasts = toasts.length > 0 && (
+    <div style={{
+      position: "fixed", top: 20, left: "50%", transform: "translateX(-50%)", zIndex: 9999,
+      display: "flex", flexDirection: "column", gap: 8, pointerEvents: "none",
+      maxHeight: "85dvh", overflowY: "auto",
+    }}>
+      {toasts.map(t => (
+        <AlertToastCard key={t.toastId} toast={t}
+          onDismiss={() => setToasts(prev => prev.filter(x => x.toastId !== t.toastId))} />
+      ))}
+    </div>
   );
-  const aisBadge         = makeAisBadge();
-  const aisBadgeExpanded = makeAisBadge(true);
 
   return (
     <div
@@ -16516,90 +15926,10 @@ export function AnalyticsV3() {
           userSelect: draggingSlot !== null ? "none"     : undefined,
         }}
       >
-        {/* ── Pinned top row (AI Synthesis + Price) ── */}
-        {!aisRowCollapsed && !quadView && (
-        <div style={{
-          display:             "grid",
-          gridTemplateColumns: "1fr 1fr 1fr 1.3fr",
-          gridTemplateRows:    "160px",
-          gridTemplateAreas:   '"ais ais ais aic"',
-          gap:                 "10px",
-          flexShrink:          0,
-          paddingBottom:       "10px",
-        }}>
-          {panelOrder.slice(0, PINNED_SLOT_COUNT).map((panelId, i) => {
-            const slotIdx  = i;
-            const slotArea = SLOT_AREAS[slotIdx];
-            if (panelId === "__empty__") return <div key={`ep${i}`} ref={setPanelRef(slotIdx)} style={{ gridArea: slotArea }} />;
-            const p = PANELS.find(p => p.id === panelId)!;
-            return (
-              <BlankPanel key={p.id} area={slotArea} label={p.label} sub={p.sub} pinned
-                containerRef={setPanelRef(slotIdx)}
-                badge={p.id === "ai-synthesis" ? aisBadge : undefined}
-                subtitle={p.id === "ai-synthesis" ? aisHeadline : undefined}
-                headerActions={p.id === "ai-chat" ? (
-                  <div style={{ display: "flex", gap: 4 }}>
-                    <button
-                      onClick={() => sendTestNotification()}
-                      style={{
-                        fontSize: 9, padding: "2px 7px", borderRadius: 6, fontWeight: 600,
-                        background: "rgba(255,255,255,0.06)", border: "1px solid rgba(255,255,255,0.14)",
-                        color: "var(--text-muted)", cursor: "pointer",
-                      }}
-                    >
-                      Test
-                    </button>
-                    <button
-                      onClick={() => createAlert()}
-                      style={{
-                        fontSize: 9, padding: "2px 7px", borderRadius: 6, fontWeight: 600,
-                        background: "rgba(255,255,255,0.08)", border: "1px solid rgba(255,255,255,0.18)",
-                        color: "var(--text-secondary)", cursor: "pointer",
-                      }}
-                    >
-                      + Add Alert
-                    </button>
-                  </div>
-                ) : undefined}
-                onExpand={() => setExpanded({ id: p.id, label: p.label, sub: p.sub })}>
-                {p.id === "ai-synthesis" && <AiSynthesisPanelBody result={analysisResult} pair={selectedPair} />}
-                {p.id === "ai-chat"      && <AlertsPanel instrument={selectedPair.replace("/", "_")} alerts={alerts} onUpdate={updateAlert} onSave={saveAlert} dirtyAlertIds={dirtyAlertIds} onDelete={deleteAlert} />}
-              </BlankPanel>
-            );
-          })}
-        </div>
-        )}
-
-        {/* ── Divider — doubles as the collapse/expand handle for the AI
-            Synthesis + Alerts row above (hidden in Quad View, which never
-            shows this row) ── */}
-        {!quadView && (
-        <div style={{ position: "relative", height: 1, background: "var(--border-medium)", flexShrink: 0 }}>
-          <button
-            onClick={() => setAisRowCollapsed(v => !v)}
-            title={aisRowCollapsed ? "Expand AI Synthesis & Alerts" : "Collapse AI Synthesis & Alerts"}
-            style={{
-              position: "absolute", top: "50%", left: "50%", transform: "translate(-50%, -50%)",
-              width: 22, height: 14, padding: 0, display: "flex", alignItems: "center", justifyContent: "center",
-              background: "transparent", border: "1px solid var(--border-medium)", borderRadius: 4,
-              cursor: "pointer", color: "var(--text-secondary)", zIndex: 5,
-            }}
-          >
-            <span style={{
-              width: 0, height: 0,
-              borderLeft: "4px solid transparent", borderRight: "4px solid transparent",
-              ...(aisRowCollapsed
-                ? { borderTop: "5px solid currentColor" }
-                : { borderBottom: "5px solid currentColor" }),
-            }} />
-          </button>
-        </div>
-        )}
-
         {/* ── Scrollable bottom rows — category container panels ──
             paddingTop intentionally 0 — the first child below carries the
             10px of initial spacing instead. */}
-        <div className="tm-analytics-content flex-1 min-h-0" style={{
+        <div ref={contentScroll} className="tm-analytics-content flex-1 min-h-0" style={{
           display: "flex", flexDirection: "column",
           // marginRight eats 8px of the page's own right padding so the
           // scrollbar itself sits 8px further right, closer to the window
@@ -16609,13 +15939,13 @@ export function AnalyticsV3() {
         }}>
           {sheetRows.length === 0 && (
             // Same footprint as the real chart+toolbar below (toolbar strip +
-            // 480px-tall panel) so the page doesn't visibly collapse down to
+            // price and RSI panes) so the page doesn't visibly collapse down to
             // just the bottom rows while the initial candle fetch is still
             // in flight, then jump back open once sheetRows arrives.
             <div style={{ marginTop: 10, flexShrink: 0, width: effectiveRightOfChartCollapsed ? "100%" : "76%" }}>
               <div style={{ height: 34, marginBottom: 4 }} />
               <div style={{
-                height: `var(--tm-chart-height, ${480 + chartHeightBoost}px)`, borderRadius: 14,
+                height: CHART_HEIGHT, borderRadius: 14,
                 background: "var(--bg-panel-alt)", border: "1px solid var(--border-subtle)",
                 display: "flex", alignItems: "center", justifyContent: "center",
                 color: "var(--text-muted)", fontSize: 12, letterSpacing: "0.05em",
@@ -16634,18 +15964,19 @@ export function AnalyticsV3() {
                   width: effectiveRightOfChartCollapsed ? "100%" : "76%", marginBottom: "var(--tm-chart-bottom-gap, 10px)", flexShrink: effectiveRightOfChartCollapsed ? 1 : 0,
                   display: "grid", gridTemplateColumns: "var(--tm-quad-tracks, 1fr 1fr)", gridTemplateRows: "var(--tm-quad-tracks, 1fr 1fr)", gap: 1,
                   background: "var(--border-medium)", borderRadius: 14, overflow: "hidden",
-                  height: effectiveBelowChartCollapsed ? "100%" : 480 + chartHeightBoost,
+                  height: "100%",
                   ...(effectiveBelowChartCollapsed ? { flex: 1, minHeight: 0 } : {}),
                 }}>
                   {quadPairs.map((qp, idx) => (
                     <div key={idx} style={{ minWidth: 0, minHeight: 0, background: "#0f1117" }}>
                       <PriceHistoryChart
-                        rows={sheetRows} pair={qp} onPairChange={(p) => setQuadPairSlot(idx as 0 | 1 | 2 | 3, p)}
-                        livePrice={null} expandWidth expandHeight heightBoost={0}
+                        rows={qp === selectedPair ? sheetRows : NO_SHEET_ROWS} pair={qp} onPairChange={(p) => setQuadPairSlot(idx as 0 | 1 | 2 | 3, p)}
+                        livePrice={null} expandWidth expandHeight
                         allPanelsCollapsed={allPanelsCollapsed} onToggleAllPanels={toggleAllPanels}
                         rightOfChartCollapsed={false} onHeightChange={() => {}}
                         calendarEvents={calendarEvents} storedEconomicEvents={storedEconomicEvents} treasuryAuctions={treasuryAuctions}
-                        compact quadView={quadView} onToggleQuadView={toggleQuadView}
+                        quadSlot={idx} quadView={quadView} onToggleQuadView={toggleQuadView}
+                        onOpenAlerts={setAlertPair} hasActiveAlerts={idx === 1 && hasActiveAlerts(qp)}
                         showSnapshotAndExpand={idx === 1} snapshotTargetRef={quadGridRef}
                         quadLocked={quadLocked} onToggleQuadLocked={toggleQuadLocked}
                       />
@@ -16653,7 +15984,7 @@ export function AnalyticsV3() {
                   ))}
                 </div>
               ) : (
-                <PriceHistoryChart rows={sheetRows} pair={selectedPair} chartTf={chartTf} setChartTf={setChartTf} livePrice={livePrice} expandWidth={effectiveRightOfChartCollapsed} expandHeight={effectiveBelowChartCollapsed} heightBoost={chartHeightBoost} allPanelsCollapsed={allPanelsCollapsed} onToggleAllPanels={toggleAllPanels} rightOfChartCollapsed={effectiveRightOfChartCollapsed} onHeightChange={setChartColHeight} calendarEvents={calendarEvents} storedEconomicEvents={storedEconomicEvents} treasuryAuctions={treasuryAuctions} quadView={quadView} onToggleQuadView={toggleQuadView} />
+                <PriceHistoryChart rows={sheetRows} pair={selectedPair} chartTf={chartTf} setChartTf={setChartTf} livePrice={livePrice} expandWidth={effectiveRightOfChartCollapsed} expandHeight={effectiveBelowChartCollapsed} allPanelsCollapsed={allPanelsCollapsed} onToggleAllPanels={toggleAllPanels} rightOfChartCollapsed={effectiveRightOfChartCollapsed} onHeightChange={setChartColHeight} calendarEvents={calendarEvents} storedEconomicEvents={storedEconomicEvents} treasuryAuctions={treasuryAuctions} quadView={quadView} onToggleQuadView={toggleQuadView} onOpenAlerts={setAlertPair} hasActiveAlerts={hasActiveAlerts(selectedPair)} />
               )}
               {/* ── Vertical divider — doubles as the collapse/expand handle
                   for the price/news panel right of the chart (hidden in
@@ -16751,7 +16082,7 @@ export function AnalyticsV3() {
                 <div className="tm-chart-side-content" style={{ marginTop: "var(--tm-side-content-gap, 14px)", height: `var(--tm-side-height, ${newsBoxHeight}px)` }}>
                   <NewsAndCalendarPanel
                     news={newsItems} newsLoading={newsLoading} pair={selectedPair}
-                    calendarEvents={calendarEvents} calendarLoading={calendarLoading}
+                    calendarEvents={calendarEvents} calendarStatus={calendarStatus}
                   />
                 </div>
               </div>
@@ -16785,110 +16116,42 @@ export function AnalyticsV3() {
           )}
           {!belowChartCollapsed && !quadView && (
           <div style={{ display: "flex", flexDirection: "row", flexWrap: "wrap", columnGap: 10, rowGap: 0, alignItems: "flex-start", paddingTop: 10 }}>
+            <IndicatorFavorites groups={INDICATOR_GROUPS} favorites={favorites} onToggle={toggleFavorite} onReorder={saveFavorites}>
+              {favorites.map(id => renderIndicator(id))}
+            </IndicatorFavorites>
             {(() => {
               let offset = 0;
               let colsAccum = 0;
               return CATEGORIES.flatMap((cat, catIdx) => {
                 const catStart = offset;
                 offset += cat.count;
-                const catSlots = panelOrder.slice(PINNED_SLOT_COUNT + catStart, PINNED_SLOT_COUNT + catStart + cat.count);
+                const catSlots = panelOrder.slice(catStart, catStart + cat.count);
 
                 const cols = cat.visibleCols ?? Math.min(cat.count, 4);
                 colsAccum += cols;
-                const scrollable = cat.label !== "Strategies" && cat.count > cols;
-                const el = (
-                  <div
-                    key={cat.label}
-                    style={{
-                      borderRadius: 14,
-                      border: "2px solid transparent",
-                      background: [
-                        "linear-gradient(var(--bg-panel-alt), var(--bg-panel-alt)) padding-box",
-                        "radial-gradient(ellipse 80% 80% at 0% 0%, rgba(255,255,255,0.18) 0%, rgba(255,255,255,0.06) 50%, rgba(255,255,255,0.03) 100%) border-box",
-                      ].join(", "),
-                      overflow: "hidden",
-                      flexShrink: 0,
-                      width: cols < 4 ? `calc(${cols} * 25% - ${(4 - cols) * 10 / 4}px${cat.label === "Regime & Structure" ? " - 8px" : ""})` : "100%",
-                      marginLeft: cat.label === "Regime & Structure" ? 8 : undefined,
-                      alignSelf: cat.label === "Regime & Structure" ? "stretch" : undefined,
-                    }}
-                  >
-                    {/* Category header */}
-                    <div style={{
-                      display: "flex", alignItems: "center",
-                      padding: "7px 14px",
-                      borderBottom: "1px solid var(--border-subtle)",
-                      background: "var(--bg-panel)",
-                    }}>
-                      <span style={{
-                        fontSize: 9, fontWeight: 800, color: "var(--text-primary)",
-                        textTransform: "uppercase", letterSpacing: "0.13em",
-                      }}>
-                        {cat.label}
-                      </span>
-                    </div>
-
+                const cards = catSlots.map((id, j) => renderIndicator(id, catStart + j));
+                const el = cat.label === "Strategies" ? (
+                  <StrategyStrip key={cat.label} count={cat.count}>{cards}</StrategyStrip>
+                ) : (
+                  <IndicatorSection key={cat.label} label={cat.label} style={{
+                    width: cols < 4 ? `calc(${cols} * 25% - ${(4 - cols) * 10 / 4}px${cat.label === "Regime & Structure" ? " - 8px" : ""})` : "100%",
+                    marginLeft: cat.label === "Regime & Structure" ? 8 : undefined,
+                    alignSelf: cat.label === "Regime & Structure" ? "stretch" : undefined,
+                  }}>
                     {/* Sub-panels grid (scrollable wrapper when panels exceed 4) */}
-                    <div style={{ overflowX: scrollable ? "auto" : "visible" }}>
+                    <div style={{ overflowX: "auto" }}>
                     <div style={{
                       display: "grid",
-                      gridTemplateColumns: `repeat(${cat.label === "Strategies" ? cols * 2 : cat.count}, 1fr)`,
+                      gridTemplateColumns: catSlots.map(id => STACK_BY_ID.has(id) ? "minmax(172px, 1fr)" : "minmax(235px, 1fr)").join(" "),
                       gridAutoRows: "200px",
                       gap: "10px",
                       padding: "10px",
-                      width: scrollable ? `${(cat.count / cols) * 100}%` : undefined,
+                      width: cat.count > cols ? `${(cat.count / cols) * 100}%` : undefined,
                     }}>
-                      {catSlots.map((panelId, j) => {
-                        const slotIdx = PINNED_SLOT_COUNT + catStart + j;
-                        if (panelId === "__empty__") return <div key={`eb${slotIdx}`} ref={setPanelRef(slotIdx)} />;
-                        const p = PANELS.find(p => p.id === panelId)!;
-                        return (
-                          <BlankPanel key={p.id} label={p.label} sub={p.sub}
-                            style={{ height: "100%" }}
-                            isDragging={draggingSlot === slotIdx}
-                            isDragOver={dragOverSlot === slotIdx}
-                            containerRef={setPanelRef(slotIdx)}
-                            onHeaderMouseDown={e => startPanelDrag(slotIdx, e)}
-                            badge={p.id === "price" ? priceBadge : p.id === "macd" ? macdBadge : p.id === "rsi9" ? rsiBadge : p.id === "rsi14" ? rsi14Badge : p.id === "moving-averages" ? maBadge : p.id === "keltner" ? keltBadge : p.id === "adx" ? adxBadge : p.id === "ichimoku" ? ichiBadge : p.id === "session" ? sessionBadge : p.id === "volume" ? volBadge : p.id === "pivots" ? pivotBadge : p.id === "cci" ? momBadge : p.id === "wr" ? wrBadge : p.id === "volatility" ? volaBadge : p.id === "avg-price" ? avgpBadge : p.id === "roc" ? rocBadge : p.id === "atr" ? atrBadge : p.id === "candle-context" ? cctxBadge : p.id === "failure-swing" ? fswBadge : p.id === "market-structure" ? msBadge : p.id === "regime" ? regimeBadge : undefined}
-                            subtitle={p.id === "price" ? priceHeadline : p.id === "macd" ? macdHeadline : p.id === "rsi9" ? rsiHeadline : p.id === "rsi14" ? rsi14Headline : p.id === "moving-averages" ? maHeadline : p.id === "keltner" ? keltHeadline : p.id === "adx" ? adxHeadline : p.id === "ichimoku" ? ichiHeadline : p.id === "session" ? sessionHeadline : p.id === "volume" ? volHeadline : p.id === "pivots" ? pivotHeadline : p.id === "cci" ? momHeadline : p.id === "wr" ? wrHeadline : p.id === "volatility" ? volaHeadline : p.id === "avg-price" ? avgpHeadline : p.id === "roc" ? rocHeadline : p.id === "atr" ? atrHeadline : p.id === "failure-swing" ? fswHeadline : p.id === "candle-context" ? cctxHeadline : p.id === "market-structure" ? msHeadline : p.id === "regime" ? regimeHeadline : undefined}
-                            subtitle2={p.id === "regime" ? regimeAlignmentInsight : undefined}
-                            onExpand={() => setExpanded({ id: p.id, label: p.label, sub: p.sub })}>
-                            {p.id === "price"           && <PricePanelBody        rows={sheetRows} />}
-                            {p.id === "macd"            && <MacdPanelBody         pair={selectedPair} indicatorTf={chartTf} />}
-                            {p.id === "rsi9"            && <RsiPanelBody          pair={selectedPair} indicatorTf={chartTf} />}
-                            {p.id === "rsi14"           && <Rsi14PanelBody        pair={selectedPair} indicatorTf={chartTf} />}
-                            {p.id === "moving-averages" && <MaPanelBody           pair={selectedPair} indicatorTf={chartTf} />}
-                            {p.id === "keltner"         && <KeltPanelBody         pair={selectedPair} indicatorTf={chartTf} />}
-                            {p.id === "adx"             && <AdxPanelBody          pair={selectedPair} indicatorTf={chartTf} />}
-                            {p.id === "ichimoku"        && <IchiPanelBody         rows={sheetRows} />}
-                            {p.id === "session"         && <SessionPanelBody      rows={iRows} />}
-                            {p.id === "volume"          && <VolumePanelBody       pair={selectedPair} indicatorTf={chartTf} />}
-                            {p.id === "pivots"          && <PivotPanelBody        rows={iRows} />}
-                            {p.id === "cci"             && <CciPanelBody          pair={selectedPair} indicatorTf={chartTf} />}
-                            {p.id === "wr"              && <WrPanelBody           pair={selectedPair} indicatorTf={chartTf} />}
-                            {p.id === "volatility"      && <VolatilityPanelBody   pair={selectedPair} indicatorTf={chartTf} />}
-                            {p.id === "avg-price"       && <AvgPricePanelBody     pair={selectedPair} indicatorTf={chartTf} />}
-                            {p.id === "roc"             && <RocPanelBody          pair={selectedPair} indicatorTf={chartTf} />}
-                            {p.id === "atr"             && <AtrPanelBody          pair={selectedPair} indicatorTf={chartTf} />}
-                            {p.id === "squeeze"         && <SqueezePanelBody      pair={selectedPair} indicatorTf={chartTf} />}
-                            {p.id === "failure-swing"   && <FailureSwingPanelBody  rows={sheetRows} pair={selectedPair} />}
-                            {p.id === "candle-context"  && <CandleContextPanelBody    pair={selectedPair} indicatorTf={chartTf} />}
-                            {p.id === "market-structure" && <MarketStructurePanelBody pair={selectedPair} indicatorTf={chartTf} />}
-                            {p.id === "regime"          && <RegimePanelBody           pair={selectedPair} indicatorTf={chartTf} showCandles={regimeShowCandles} onToggleCandles={() => setRegimeShowCandles(v => !v)} />}
-                            {p.id === "macd-stack"      && <MacdStackPanelBody        pair={selectedPair} />}
-                            {p.id === "ema-stack"       && <EmaStackPanelBody         pair={selectedPair} />}
-                            {p.id === "ema-stack-200"   && <Ema200StackPanelBody      pair={selectedPair} />}
-                            {p.id === "adx-stack"       && <AdxStackPanelBody         pair={selectedPair} />}
-                            {p.id === "rsi-stack"       && <RsiStackPanelBody         pair={selectedPair} />}
-                            {p.id === "squeeze-stack"   && <SqueezeStackPanelBody     pair={selectedPair} />}
-                            {p.id === "cci-stack"       && <CciStackPanelBody         pair={selectedPair} />}
-                            {p.id === "ms-stack"        && <MarketStructureStackPanelBody pair={selectedPair} />}
-                          </BlankPanel>
-                        );
-                      })}
+                      {cards}
                     </div>
                     </div>
-                  </div>
+                  </IndicatorSection>
                 );
                 const isRowEnd = colsAccum % 4 === 0;
                 // Indicator panels now follow the chart's own timeframe
@@ -16905,31 +16168,9 @@ export function AnalyticsV3() {
       </div>
 
       {expanded && (
-        <PanelModal panel={expanded} onClose={close} headerActions={expanded.id === "ai-chat" ? (
-          <div style={{ display: "flex", gap: 4 }}>
-            <button
-              onClick={() => sendTestNotification()}
-              style={{
-                fontSize: 10, padding: "3px 10px", borderRadius: 6, fontWeight: 600,
-                background: "rgba(255,255,255,0.06)", border: "1px solid rgba(255,255,255,0.14)",
-                color: "var(--text-muted)", cursor: "pointer",
-              }}
-            >
-              Test
-            </button>
-            <button
-              onClick={() => createAlert()}
-              style={{
-                fontSize: 10, padding: "3px 10px", borderRadius: 6, fontWeight: 600,
-                background: "rgba(255,255,255,0.08)", border: "1px solid rgba(255,255,255,0.18)",
-                color: "var(--text-secondary)", cursor: "pointer",
-              }}
-            >
-              + Add Alert
-            </button>
-          </div>
-        ) : undefined} badge={expanded.id === "ai-synthesis" ? aisBadgeExpanded : expanded.id === "macd" ? macdBadgeExpanded : expanded.id === "price" ? priceBadgeExpanded : expanded.id === "rsi9" ? rsiBadgeExpanded : expanded.id === "rsi14" ? rsi14BadgeExpanded : expanded.id === "moving-averages" ? maBadgeExpanded : expanded.id === "keltner" ? keltBadgeExpanded : expanded.id === "adx" ? adxBadgeExpanded : expanded.id === "ichimoku" ? ichiBadgeExpanded : expanded.id === "session" ? sessionBadgeExpanded : expanded.id === "volume" ? volBadgeExpanded : expanded.id === "pivots" ? pivotBadgeExpanded : expanded.id === "cci" ? momBadgeExpanded : expanded.id === "wr" ? wrBadgeExpanded : expanded.id === "volatility" ? volaBadgeExpanded : expanded.id === "avg-price" ? avgpBadgeExpanded : expanded.id === "roc" ? rocBadgeExpanded : expanded.id === "atr" ? atrBadgeExpanded : expanded.id === "candle-context" ? cctxBadgeExpanded : expanded.id === "market-structure" ? msBadgeExpanded : expanded.id === "regime" ? regimeBadgeExpanded : undefined} subtitle={expanded.id === "ai-synthesis" ? aisHeadline : expanded.id === "macd" ? macdHeadline : expanded.id === "price" ? priceHeadline : expanded.id === "rsi9" ? rsiHeadline : expanded.id === "rsi14" ? rsi14Headline : expanded.id === "moving-averages" ? maHeadline : expanded.id === "keltner" ? keltHeadline : expanded.id === "adx" ? adxHeadline : expanded.id === "ichimoku" ? ichiHeadline : expanded.id === "session" ? sessionHeadline : expanded.id === "volume" ? volHeadline : expanded.id === "pivots" ? pivotHeadline : expanded.id === "cci" ? momHeadline : expanded.id === "wr" ? wrHeadline : expanded.id === "volatility" ? volaHeadline : expanded.id === "avg-price" ? avgpHeadline : expanded.id === "roc" ? rocHeadline : expanded.id === "atr" ? atrHeadline : expanded.id === "failure-swing" ? fswHeadline : expanded.id === "candle-context" ? cctxHeadline : expanded.id === "market-structure" ? msHeadline : expanded.id === "regime" ? regimeHeadline : undefined} subtitle2={expanded.id === "regime" ? regimeAlignmentInsight : undefined}>
-          {expanded.id === "ai-synthesis"    && <AiSynthesisPanelBody result={analysisResult} pair={selectedPair} expanded />}
+        <PanelModal panel={expanded} onClose={close} headerActions={INDICATOR_IDS.includes(expanded.id) ? (
+          <IndicatorStar indicator={expanded} favorites={favorites} onToggle={toggleFavorite} />
+        ) : undefined} badge={expanded.id === "macd" ? macdBadgeExpanded : expanded.id === "price" ? priceBadgeExpanded : expanded.id === "rsi9" ? rsiBadgeExpanded : expanded.id === "rsi14" ? rsi14BadgeExpanded : expanded.id === "moving-averages" ? maBadgeExpanded : expanded.id === "keltner" ? keltBadgeExpanded : expanded.id === "adx" ? adxBadgeExpanded : expanded.id === "ichimoku" ? ichiBadgeExpanded : expanded.id === "session" ? sessionBadgeExpanded : expanded.id === "volume" ? volBadgeExpanded : expanded.id === "pivots" ? pivotBadgeExpanded : expanded.id === "cci" ? momBadgeExpanded : expanded.id === "wr" ? wrBadgeExpanded : expanded.id === "volatility" ? volaBadgeExpanded : expanded.id === "avg-price" ? avgpBadgeExpanded : expanded.id === "roc" ? rocBadgeExpanded : expanded.id === "atr" ? atrBadgeExpanded : expanded.id === "candle-context" ? cctxBadgeExpanded : expanded.id === "market-structure" ? msBadgeExpanded : expanded.id === "regime" ? regimeBadgeExpanded : undefined} subtitle={expanded.id === "macd" ? macdHeadline : expanded.id === "price" ? priceHeadline : expanded.id === "rsi9" ? rsiHeadline : expanded.id === "rsi14" ? rsi14Headline : expanded.id === "moving-averages" ? maHeadline : expanded.id === "keltner" ? keltHeadline : expanded.id === "adx" ? adxHeadline : expanded.id === "ichimoku" ? ichiHeadline : expanded.id === "session" ? sessionHeadline : expanded.id === "volume" ? volHeadline : expanded.id === "pivots" ? pivotHeadline : expanded.id === "cci" ? momHeadline : expanded.id === "wr" ? wrHeadline : expanded.id === "volatility" ? volaHeadline : expanded.id === "avg-price" ? avgpHeadline : expanded.id === "roc" ? rocHeadline : expanded.id === "atr" ? atrHeadline : expanded.id === "failure-swing" ? fswHeadline : expanded.id === "candle-context" ? cctxHeadline : expanded.id === "market-structure" ? msHeadline : expanded.id === "regime" ? regimeHeadline : undefined} subtitle2={expanded.id === "regime" ? regimeAlignmentInsight : undefined}>
           {expanded.id === "price"           && <PricePanelBody      rows={sheetRows} expanded />}
           {expanded.id === "macd"            && <MacdPanelBody       pair={selectedPair} indicatorTf={chartTf} expanded />}
           {expanded.id === "rsi9"            && <RsiPanelBody        pair={selectedPair} indicatorTf={chartTf} expanded />}
@@ -16949,36 +16190,20 @@ export function AnalyticsV3() {
           {expanded.id === "atr"             && <AtrPanelBody             pair={selectedPair} indicatorTf={chartTf} expanded />}
           {expanded.id === "squeeze"         && <SqueezePanelBody         pair={selectedPair} indicatorTf={chartTf} expanded />}
           {expanded.id === "failure-swing"   && <FailureSwingPanelBody   rows={sheetRows} pair={selectedPair} expanded />}
-          {expanded.id === "ai-chat"         && <AlertsPanel instrument={selectedPair.replace("/", "_")} alerts={alerts} onUpdate={updateAlert} onSave={saveAlert} dirtyAlertIds={dirtyAlertIds} onDelete={deleteAlert} />}
           {expanded.id === "candle-context"   && <CandleContextPanelBody    pair={selectedPair} indicatorTf={chartTf} expanded />}
           {expanded.id === "market-structure" && <MarketStructurePanelBody  pair={selectedPair} indicatorTf={chartTf} expanded />}
           {expanded.id === "regime"           && <RegimePanelBody           pair={selectedPair} indicatorTf={chartTf} expanded showCandles={regimeShowCandles} onToggleCandles={() => setRegimeShowCandles(v => !v)} />}
-          {expanded.id === "macd-stack"       && <MacdStackPanelBody        pair={selectedPair} expanded />}
-          {expanded.id === "ema-stack"        && <EmaStackPanelBody         pair={selectedPair} expanded />}
-          {expanded.id === "ema-stack-200"    && <Ema200StackPanelBody      pair={selectedPair} expanded />}
-          {expanded.id === "adx-stack"        && <AdxStackPanelBody         pair={selectedPair} expanded />}
-          {expanded.id === "rsi-stack"        && <RsiStackPanelBody         pair={selectedPair} expanded />}
-          {expanded.id === "squeeze-stack"    && <SqueezeStackPanelBody     pair={selectedPair} expanded />}
-          {expanded.id === "cci-stack"        && <CciStackPanelBody         pair={selectedPair} expanded />}
-          {expanded.id === "ms-stack"         && <MarketStructureStackPanelBody pair={selectedPair} expanded />}
+          {renderStack(expanded.id, selectedPair, true)}
         </PanelModal>
       )}
 
-      {/* ── Alert toasts ──────────────────────────────────────────────────── */}
-      {toasts.length > 0 && (
-        <div style={{
-          position: "fixed", top: 20, left: "50%", transform: "translateX(-50%)", zIndex: 9999,
-          display: "flex", flexDirection: "column", gap: 8, pointerEvents: "none",
-        }}>
-          {toasts.map(t => (
-            <AlertToastCard
-              key={t.toastId}
-              toast={t}
-              onDismiss={() => setToasts(prev => prev.filter(x => x.toastId !== t.toastId))}
-            />
-          ))}
-        </div>
-      )}
+      {alertPair ? (
+        <AlertsPanel instrument={alertPair.replace("/", "_")} hasActiveAlerts={hasActiveAlerts(alertPair)} alerts={alerts} dirtyAlertIds={dirtyAlertIds}
+          onCreate={createAlert} onLevelsChanged={levelsChanged} onTest={sendTestNotification} onUpdate={updateAlert}
+          onSave={saveAlert} onDelete={deleteAlert} onClose={() => setAlertPair(null)}>
+          {alertToasts}
+        </AlertsPanel>
+      ) : alertToasts}
 
     </div>
   );
@@ -17000,7 +16225,7 @@ function AlertToastCard({ toast, onDismiss }: { toast: AlertToast; onDismiss: ()
     }}>
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
         <span style={{ fontSize: 10, fontWeight: 800, color: "#a78bfa", textTransform: "uppercase", letterSpacing: "0.06em" }}>
-          ⚡ Alert Triggered
+          {toast.direction === "test" ? "Test Alert" : "⚡ Alert Triggered"}
         </span>
         <button
           onClick={onDismiss}

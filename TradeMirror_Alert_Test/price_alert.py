@@ -1,19 +1,43 @@
 import os
+import sys
 import json
 import time
 import threading
+import math
+from contextlib import contextmanager
+from tempfile import NamedTemporaryFile
 from pathlib import Path
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 import requests
 from dotenv import load_dotenv
 
-load_dotenv()
+TRADEMIRROR_DIR = Path.home() / ".trademirror"
 
-OANDA_API_TOKEN = os.getenv("OANDA_API_TOKEN")
-TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN")
-TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID")
+# Under the Mac supervisor stdout is a private event pipe. Keep all ordinary
+# output in the existing log, including user-defined names with newlines.
+_notification_pipe = None
+if sys.platform == "darwin" and os.getenv("TRADEMIRROR_NOTIFICATION_PIPE") == "1":
+    _notification_pipe, sys.stdout = sys.stdout, sys.stderr
+
+
+def mac_credential(name):
+    # Use the same files as Tauri, independent of inherited shell settings.
+    with (TRADEMIRROR_DIR / name).open(encoding="utf-8") as stream:
+        value = stream.readline().strip()
+    if not value:
+        raise ValueError(f"Missing value in {name}")
+    return value
+
+
+if sys.platform == "darwin":
+    OANDA_API_TOKEN = mac_credential("oanda-api-key.txt")
+else:
+    load_dotenv()
+    OANDA_API_TOKEN = os.getenv("OANDA_API_TOKEN")
+    TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN")
+    TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID")
 
 OANDA_BASE = "https://api-fxtrade.oanda.com/v3"
 OANDA_REST_URL = f"{OANDA_BASE}/accounts"
@@ -35,7 +59,6 @@ RSI_MACD_POLL_SECONDS = 60
 
 # Shared with the TradeMirror app (see src/pages/AnalyticsV3.tsx), which reads/
 # writes the same files so both processes agree regardless of OS or cwd.
-TRADEMIRROR_DIR = Path.home() / ".trademirror"
 ALERTS_FILE = TRADEMIRROR_DIR / "alerts.json"
 ALERT_LOG_FILE = TRADEMIRROR_DIR / "alert_log.json"
 REVERSAL_SETTINGS_FILE = TRADEMIRROR_DIR / "reversal_settings.json"
@@ -44,15 +67,21 @@ headers = {
     "Authorization": f"Bearer {OANDA_API_TOKEN}"
 }
 
-# alerts.json and alert_log.json are now touched from two threads (the tick
-# stream below and the RSI/MACD poll loop further down) — save_json_file's
-# open(..., "w") isn't atomic, so an unguarded concurrent load_json_file()
-# could read a half-written file and crash on JSONDecodeError, and two
-# unguarded read-modify-write cycles could race and silently drop one
-# thread's status update. Reentrant so a caller that already holds it (e.g.
-# handle_price_update, wrapping its whole read-decide-write cycle) can still
-# call load_alerts()/save_alerts() without deadlocking on itself.
+# Serialize the three evaluator threads and coordinate writes with the app.
 _io_lock = threading.RLock()
+
+
+@contextmanager
+def alert_transaction():
+    with _io_lock, (TRADEMIRROR_DIR / "alerts.lock").open("a+b") as lock:
+        if os.name == "nt":
+            import msvcrt
+            lock.seek(0)
+            msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        yield  # Closing the sidecar releases the OS lock.
 
 
 def utc_now():
@@ -66,11 +95,54 @@ def _format_et(iso_utc):
     return dt.strftime("%b %d, %I:%M %p ET").replace(" 0", " ")
 
 
+def telegram_alerts_enabled():
+    # Match alert_store.rs. Read on each delivery so a running companion
+    # picks up the switch without restarting or rewriting individual alerts.
+    try:
+        with (TRADEMIRROR_DIR / "telegram-alerts.json").open(encoding="utf-8") as stream:
+            return json.load(stream) is True
+    except FileNotFoundError:
+        return True
+    except (OSError, ValueError):
+        print("Telegram delivery paused. Could not read the Telegram switch.")
+        return False
+
+
 def send_telegram(message):
-    url = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendMessage"
-    data = {"chat_id": TELEGRAM_CHAT_ID, "text": message}
-    response = requests.post(url, data=data)
+    if not telegram_alerts_enabled():
+        return
+    if sys.platform == "darwin":
+        # A disabled or unconfigured Telegram route must not stop Mac alerts.
+        token = mac_credential("telegram-bot-token.txt")
+        chat_id = mac_credential("telegram-chat-id.txt")
+    else:
+        token, chat_id = TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID
+    url = f"https://api.telegram.org/bot{token}/sendMessage"
+    data = {"chat_id": chat_id, "text": message}
+    response = requests.post(url, data=data, timeout=15)
     response.raise_for_status()
+
+
+def deliver_alerts(deliveries):
+    # Submit the whole batch locally before any blocking network requests.
+    if _notification_pipe is not None:
+        for alert, message in deliveries:
+            if not get_notification_setting(alert, "mac"):
+                continue
+            title, _, body = message.removeprefix("🚨 ").partition("\n")
+            try:
+                with _io_lock:
+                    event = {"title": title, "body": body, "sound": alert.get("sound", "chime")}
+                    print(json.dumps(event), file=_notification_pipe, flush=True)
+            except OSError:
+                print("Mac notification connection unavailable.")
+    for alert, message in deliveries:
+        if get_notification_setting(alert, "telegram"):
+            try:
+                send_telegram(message)
+            except (requests.exceptions.RequestException, OSError, ValueError) as exc:
+                # A failed route must not undo a hit or prevent other alerts.
+                print(f"Telegram delivery failed: {type(exc).__name__}")
 
 
 def get_account_id():
@@ -90,8 +162,13 @@ def load_json_file(path, fallback):
 
 def save_json_file(path, data):
     with _io_lock:
-        with open(path, "w", encoding="utf-8") as file:
-            json.dump(data, file, indent=2)
+        temp = NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, delete=False)
+        try:
+            with temp:
+                json.dump(data, temp, indent=2)
+            os.replace(temp.name, path)
+        finally:
+            Path(temp.name).unlink(missing_ok=True)
 
 
 def load_alerts():
@@ -128,6 +205,10 @@ def load_reversal_settings():
 
 def get_notification_setting(alert, key):
     notifications = alert.get("notifications", {})
+    # The MacBook uses the system banner for local delivery. Older rows have
+    # only in_app. Respect explicit Mac opt-outs without rewriting the store.
+    if key == "mac" and key not in notifications and os.getenv("TRADEMIRROR_DEVICE") == "MACBOOK":
+        return bool(notifications.get("in_app", False))
     return bool(notifications.get(key, False))
 
 
@@ -136,14 +217,14 @@ def is_active_untriggered(alert):
 
 
 def get_active_instruments(alerts):
-    # Only above/below/crosses need a live tick stream — rsi/rsi_macd_cross
+    # Only price alerts need a live tick stream — rsi/rsi_macd_cross
     # alerts are evaluated separately against polled candles (see
     # run_rsi_macd_supervisor), so there's no need to subscribe to their
     # instrument here too.
     instruments = {
-        alert["instrument"]
+        alert.get("stream_instrument", alert["instrument"])
         for alert in alerts
-        if is_active_untriggered(alert) and alert.get("direction") in ("above", "below", "crosses")
+        if is_active_untriggered(alert) and alert.get("direction") in ("above", "below", "crosses", "touches")
     }
 
     return ",".join(sorted(instruments))
@@ -216,8 +297,141 @@ def _crosses_hit(price, alert):
     return side != prev_side
 
 
+LEVEL_KEYS = {
+    "Yesterday High": ("D", "high"), "Yesterday Low": ("D", "low"),
+    "Last Week High": ("W", "high"), "Last Week Low": ("W", "low"),
+}
+
+
+def is_level(alert):
+    return alert.get("direction") == "touches" and alert.get("level_key") in LEVEL_KEYS
+
+
+def level_reset_at(now):
+    # Use the local calendar, not a fixed UTC offset or 24-hour interval.
+    local = now.astimezone(ZoneInfo("America/New_York"))
+    boundary = local.replace(hour=18, minute=0, second=0, microsecond=0)
+    if local < boundary:
+        boundary -= timedelta(days=1)
+    return boundary.astimezone(timezone.utc)
+
+
+def level_due(alert, boundary):
+    stamp = alert.get("level_refreshed_at_utc") or alert.get("created_at_utc")
+    try:
+        return datetime.fromisoformat(stamp.replace("Z", "+00:00")) < boundary
+    except (AttributeError, TypeError, ValueError):
+        return True
+
+
+def completed_level_range(instrument, timeframe):
+    # Bypass the indicator cache at rollover. Match the activation command's
+    # last completed midpoint candle, including when the market is closed.
+    candles = fetch_candles(instrument, timeframe, 3, timeout=10)
+    bar = next((c for c in reversed(candles) if c["complete"]), None)
+    if not bar or not 0 < bar["low"] <= bar["high"] < math.inf:
+        raise ValueError("Missing or invalid completed candle")
+    return bar
+
+
+def refresh_due_levels(now):
+    boundary = level_reset_at(now)
+    groups = {}
+    for row in load_alerts():
+        if is_level(row) and is_active_untriggered(row) and level_due(row, boundary):
+            instrument = row.get("stream_instrument", row["instrument"])
+            groups.setdefault(instrument, {})[row["id"]] = row["level_key"]
+
+    for instrument, pending in groups.items():
+        # Network access stays outside the lock. Commit a complete set per
+        # instrument, checking for edits, pauses and deletions after the fetch.
+        try:
+            frames = {LEVEL_KEYS[key][0] for key in pending.values()}
+            bars = {tf: completed_level_range(instrument, tf) for tf in sorted(frames)}
+        except (requests.RequestException, KeyError, TypeError, ValueError) as exc:
+            print(f"Level refresh pending for {instrument}: {type(exc).__name__}")
+            bars = None
+        with alert_transaction():
+            rows = load_alerts()
+            changed = False
+            for row in rows:
+                if not (is_level(row) and pending.get(row["id"]) == row["level_key"]
+                        and is_active_untriggered(row) and level_due(row, boundary)
+                        and row.get("stream_instrument", row["instrument"]) == instrument):
+                    continue
+                if bars is None:
+                    if not row.get("level_refresh_pending"):
+                        row["level_refresh_pending"] = True
+                        changed = True
+                    continue
+                tf, key = LEVEL_KEYS[row["level_key"]]
+                price = bars[tf][key]
+                # Keep a held touch latched when a weekly price is unchanged.
+                if row["price"] != price:
+                    row.pop("level_side", None)
+                row.update(price=price, level_refreshed_at_utc=now.isoformat(), level_touch_count=0)
+                row.pop("level_refresh_pending", None)
+                changed = True
+            if changed:
+                save_alerts(rows)
+
+
+def run_level_supervisor():
+    # Run immediately on startup and catch up after sleep or a failed request.
+    while True:
+        try:
+            refresh_due_levels(datetime.now(timezone.utc))
+        except Exception as exc:
+            print(f"Level refresh error: {type(exc).__name__}")
+        now = datetime.now(timezone.utc)
+        local = now.astimezone(ZoneInfo("America/New_York"))
+        next_reset = local.replace(hour=18, minute=0, second=0, microsecond=0)
+        if local >= next_reset:
+            next_reset += timedelta(days=1)
+        time.sleep(min(10, (next_reset.astimezone(timezone.utc) - now).total_seconds()))
+
+
+def touch_side(price, target):
+    # Midpoints can be one floating-point step away from an exact match.
+    if math.isclose(price, target, rel_tol=1e-14, abs_tol=1e-12):
+        return 0
+    return 1 if price > target else -1
+
+
+def touch_approach(previous):
+    # On a gap through the level the new quote is on the opposite side.
+    # An initial quote exactly at the target has no observed approach.
+    return {1: "From above", -1: "From below"}.get(previous, "Direction unknown")
+
+
+def level_touch(price, alert):
+    # A zero side represents continuous contact. Persist the side so neither
+    # repeated quotes nor an engine restart can count the same contact twice.
+    side = touch_side(price, alert["price"])
+    previous = alert.get("level_side")
+    alert["level_side"] = side
+    return (side == 0 and previous != 0) or (side != 0 and previous == -side)
+
+
+def ordinal(n):
+    suffix = "th" if 11 <= n % 100 <= 13 else {1: "st", 2: "nd", 3: "rd"}.get(n % 10, "th")
+    return f"{n}{suffix}"
+
+
 def alert_hit(price, alert):
     direction = alert["direction"]
+
+    if direction == "touches":
+        # One-shot custom touches keep a separate baseline for each target.
+        key = (alert["id"], alert["price"])
+        side = touch_side(price, alert["price"])
+        previous = crosses_last_side.get(key)
+        if side:
+            crosses_last_side[key] = side
+        if side and previous != -side:
+            return False
+        alert["touch_approach"] = touch_approach(previous)
+        return True
 
     if direction == "crosses":
         return _crosses_hit(price, alert)
@@ -229,7 +443,7 @@ def log_triggered_alert(alert, instrument, hit_price, extra=None):
     log_entries = load_alert_log()
 
     log_entries.append({
-        "event_id": f'{alert["id"]}_{datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")}',
+        "event_id": f'{alert["id"]}_{datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")}',
         "alert_id": alert["id"],
         "triggered_at_utc": utc_now(),
         "name": alert["name"],
@@ -265,38 +479,66 @@ def handle_price_update(instrument, price):
     # Whole read-decide-write cycle is one atomic unit — otherwise the RSI/MACD
     # thread could load its own copy of alerts.json between our load and our
     # save below and overwrite this trigger when it writes back.
-    with _io_lock:
+    deliveries = []
+    with alert_transaction():
         alerts = load_alerts()
-        updated = False
-
+        now = datetime.now(timezone.utc)
+        changed = False
         for alert in alerts:
             if not is_active_untriggered(alert):
                 continue
 
-            if alert["instrument"] != instrument:
+            if alert.get("stream_instrument", alert["instrument"]) != instrument:
                 continue
 
-            if alert_hit(price, alert):
-                alert["status"] = "triggered"
-                alert["triggered_at_utc"] = utc_now()
-                alert["last_hit_price"] = round(price, 5)
+            level = is_level(alert)
+            if level:
+                # Never report a stale price while the new ranges are loading.
+                if level_due(alert, level_reset_at(now)):
+                    continue
+                previous = alert.get("level_side")
+                hit = level_touch(price, alert)
+                changed |= previous != alert["level_side"]
+                if not hit:
+                    continue
+            elif not alert_hit(price, alert):
+                continue
 
+            extra = None
+            if level:
+                count = alert.get("level_touch_count", 0) + 1
+                alert["level_touch_count"] = count
+                # Unlike the session count, the sequence never resets. The UI
+                # can recover every hit between polls, even across a reset.
+                alert["level_sequence"] = alert.get("level_sequence", 0) + 1
+                pair = alert["instrument"].replace("_", "/")
+                title = f'{pair} · {alert["level_key"]} · {ordinal(count)} touch'
+                approach = touch_approach(previous)
+                body = f'{approach} · Level {alert["price"]} · Price {round(price, 8)}'
+                message = f"🚨 {title}\n{body}"
+                extra = {"level_key": alert["level_key"], "touch_number": count, "touch_approach": approach,
+                         "level_sequence": alert["level_sequence"], "title": title, "body": body}
+            else:
+                alert["status"] = "triggered"
+                prefix = ""
+                if alert["direction"] == "touches":
+                    extra = {"touch_approach": alert["touch_approach"]}
+                    prefix = f'{alert["touch_approach"]} · '
                 message = (
                     f'🚨 {alert["name"]}\n'
-                    f'{instrument} hit {price:.5f}\n'
+                    f'{prefix}{alert["instrument"]} hit {price:.5f}\n'
                     f'Alert level: {alert["price"]}'
                 )
+            alert["triggered_at_utc"] = utc_now()
+            alert["last_hit_price"] = round(price, 5)
+            log_triggered_alert(alert, alert["instrument"], price, extra)
+            deliveries.append((alert, message))
+            changed = True
+            print(f'Alert triggered and logged: {alert["name"]}')
 
-                if get_notification_setting(alert, "telegram"):
-                    send_telegram(message)
-
-                log_triggered_alert(alert, instrument, price)
-
-                updated = True
-                print(f'Alert triggered and logged: {alert["name"]}')
-
-        if updated:
+        if changed:
             save_alerts(alerts)
+    deliver_alerts(deliveries)
 
 
 def stream_prices(account_id, instruments):
@@ -361,7 +603,7 @@ def run_stream_supervisor(account_id):
         try:
             stream_prices(account_id, instruments)
         except requests.exceptions.RequestException as exc:
-            print(f"Stream error: {exc}. Reconnecting in 3s...")
+            print(f"Stream error: {type(exc).__name__}. Reconnecting in 3s...")
             time.sleep(3)
 
 
@@ -494,7 +736,7 @@ def evaluate_rsi_and_macd_alerts():
             if len(candles) >= 40:
                 candles_by_key[(instrument, tf)] = candles
         except requests.exceptions.RequestException as exc:
-            print(f"Candle fetch failed for {instrument} {tf}: {exc}")
+            print(f"Candle fetch failed for {instrument} {tf}: {type(exc).__name__}")
 
     # id -> (tf, hit_price, message) for every alert whose condition fired
     # against the snapshot. Nothing is written yet.
@@ -577,9 +819,9 @@ def evaluate_rsi_and_macd_alerts():
     # Commit phase — fresh read, re-validated, single atomic write. A fresh
     # read matters here: the alert could have been edited or already handled
     # by the tick-stream thread since the snapshot above.
-    with _io_lock:
+    deliveries = []
+    with alert_transaction():
         alerts = load_alerts()
-        updated = False
         for alert in alerts:
             hit = fires_for.get(alert["id"])
             if hit is None or not is_active_untriggered(alert):
@@ -588,13 +830,12 @@ def evaluate_rsi_and_macd_alerts():
             alert["status"] = "triggered"
             alert["triggered_at_utc"] = utc_now()
             alert["last_hit_price"] = round(hit_price, 5)
-            if get_notification_setting(alert, "telegram"):
-                send_telegram(message)
             log_triggered_alert(alert, alert["instrument"], hit_price)
             print(f'Alert triggered and logged: {alert["name"]}')
-            updated = True
-        if updated:
+            deliveries.append((alert, message))
+        if deliveries:
             save_alerts(alerts)
+    deliver_alerts(deliveries)
 
 
 def run_rsi_macd_supervisor():
@@ -603,7 +844,7 @@ def run_rsi_macd_supervisor():
         try:
             evaluate_rsi_and_macd_alerts()
         except Exception as exc:  # keep the loop alive across any single bad cycle
-            print(f"RSI/MACD evaluation error: {exc}")
+            print(f"RSI/MACD evaluation error: {type(exc).__name__}")
         time.sleep(RSI_MACD_POLL_SECONDS)
 
 
@@ -643,14 +884,14 @@ DEFAULT_REVERSAL_PATTERN_NAMES = {
 }
 
 
-def fetch_candles(instrument, granularity, count=200):
+def fetch_candles(instrument, granularity, count=200, *, timeout=None):
     """Full OHLC + completeness + timestamp per candle, chronological
     (oldest -> newest, same order OANDA returns them in) — keeps everything
     compute_supply_demand_zones and detect_candle_patterns need, unlike a
     closes-only fetch."""
     url = f"{OANDA_BASE}/instruments/{instrument}/candles"
     params = {"granularity": granularity, "count": count, "price": "M"}
-    response = requests.get(url, headers=headers, params=params)
+    response = requests.get(url, headers=headers, params=params, timeout=timeout)
     response.raise_for_status()
     out = []
     for c in response.json()["candles"]:
@@ -1096,7 +1337,7 @@ def evaluate_sd_reversal_alerts():
             if len(reversal_candles) >= 5 and len(zone_candles) >= 10:
                 data_by_key[(instrument, tier)] = (reversal_candles, zone_candles)
         except requests.exceptions.RequestException as exc:
-            print(f"S/D reversal candle fetch failed for {instrument} tier {tier}: {exc}")
+            print(f"S/D reversal candle fetch failed for {instrument} tier {tier}: {type(exc).__name__}")
 
     fires_for = {}
 
@@ -1160,9 +1401,9 @@ def evaluate_sd_reversal_alerts():
     if not fires_for:
         return
 
-    with _io_lock:
+    deliveries = []
+    with alert_transaction():
         alerts = load_alerts()
-        updated = False
         for alert in alerts:
             hit = fires_for.get(alert["id"])
             if hit is None or not is_active_untriggered(alert):
@@ -1172,14 +1413,13 @@ def evaluate_sd_reversal_alerts():
             alert["triggered_at_utc"] = utc_now()
             alert["last_hit_price"] = round(hit_price, 5)
             alert["sd_reversal_closed_at_utc"] = closed_at_utc
-            if get_notification_setting(alert, "telegram"):
-                send_telegram(message)
             log_triggered_alert(alert, alert["instrument"], hit_price,
                                  extra={"sd_reversal_closed_at_utc": closed_at_utc})
             print(f'Alert triggered and logged: {alert["name"]}')
-            updated = True
-        if updated:
+            deliveries.append((alert, message))
+        if deliveries:
             save_alerts(alerts)
+    deliver_alerts(deliveries)
 
 
 def run_sd_reversal_supervisor():
@@ -1188,16 +1428,47 @@ def run_sd_reversal_supervisor():
         try:
             evaluate_sd_reversal_alerts()
         except Exception as exc:  # keep the loop alive across any single bad cycle
-            print(f"S/D reversal evaluation error: {exc}")
+            print(f"S/D reversal evaluation error: {type(exc).__name__}")
         time.sleep(SD_REVERSAL_POLL_SECONDS)
 
 
+def guard_mac_supervisor():
+    # Keep the descriptor open for this process's lifetime. The OS releases
+    # the lock on crashes, and a second app cannot start a second evaluator.
+    import fcntl
+    token = (TRADEMIRROR_DIR / "alert_engine.lock").open("a")
+    try:
+        fcntl.flock(token, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        token.close()
+        raise SystemExit("Another TradeMirror alert engine is active.")
+    expected = os.getenv("TRADEMIRROR_PARENT_PID")
+    if expected:
+        parent = int(expected)
+        if parent != os.getppid():
+            raise SystemExit("TradeMirror supervisor has exited.")
+
+        def monitor():
+            while os.getppid() == parent:
+                time.sleep(0.5)
+            os._exit(0)
+
+        threading.Thread(target=monitor, daemon=True).start()
+    return token
+
+
 def main():
+    guard = guard_mac_supervisor() if sys.platform == "darwin" else None
     account_id = get_account_id()
+    threading.Thread(target=run_level_supervisor, daemon=True).start()
     threading.Thread(target=run_rsi_macd_supervisor, daemon=True).start()
     threading.Thread(target=run_sd_reversal_supervisor, daemon=True).start()
     run_stream_supervisor(account_id)
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except requests.exceptions.RequestException as exc:
+        # URLs in exception messages may contain the Telegram bot token.
+        raise SystemExit(f"Alert connection failed: {type(exc).__name__}") from None

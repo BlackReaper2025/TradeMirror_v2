@@ -1,5 +1,5 @@
 // ─── useDashboardData — fetches all data the dashboard needs from SQLite ─────
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState, useCallback, useRef } from "react";
 import { useDatabase } from "../db/DatabaseProvider";
 import { tradeEvents } from "../lib/tradeEvents";
 import { useAccountAndPortfolio } from "./useAccountAndPortfolio";
@@ -73,15 +73,26 @@ export function useDashboardData() {
   const [data, setData]     = useState<DashboardData>(EMPTY);
   const [loading, setLoading] = useState(true);
 
+  const loadVersion = useRef(0);
   const load = useCallback(async () => {
+    const version = ++loadVersion.current;
     if (error) {
       console.error("[useDashboardData] DB provider errored — aborting load.");
       setLoading(false);
       return;
     }
-    if (!ready || !account) return;
-
+    if (!ready) return;
     try {
+      if (!account) {
+        // Quotes belong to the app. An account may finish loading while
+        // this query runs, so never overwrite a newer dashboard result.
+        setData(EMPTY);
+        const quotes = await getActiveQuotes();
+        if (version !== loadVersion.current) return;
+        setData({ ...EMPTY, quotes });
+        setLoading(false);
+        return;
+      }
       const accountId = account.id;
       // "Today" follows this account's prop-firm server-day reset (e.g. E8
       // Markets resets the daily drawdown at 00:00 server time), not the
@@ -121,9 +132,11 @@ export function useDashboardData() {
         getActiveQuotes(),
       ]);
 
+      if (version !== loadVersion.current) return;
       setData({ account, accountProfile, todayStats, allTimeStats, monthlyStats, weeklyStats, todayFullStats, recentTrades, equityCurve, calendarDays, portfolio, quotes });
       setLoading(false);
     } catch (err) {
+      if (version !== loadVersion.current) return;
       console.error("[useDashboardData] Query failed:", err);
       setLoading(false);
     }

@@ -1,5 +1,5 @@
 // ─── Demo data seeder — Phase 2 ──────────────────────────────────────────────
-// Runs once on first launch if the DB is empty.
+// Sample trading records are only for an explicitly requested development reset.
 // Shared promise guards against React StrictMode double-invocation.
 
 import { getDb } from "./index";
@@ -46,7 +46,7 @@ async function devResetIfRequested(): Promise<boolean> {
 async function doSeed(): Promise<void> {
   const db = getDb();
 
-  await devResetIfRequested();
+  if (!(await devResetIfRequested())) return;
 
   console.log("[seed] Checking if DB is empty …");
   const existing = await db.select().from(accounts).limit(1);

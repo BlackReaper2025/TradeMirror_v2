@@ -1,6 +1,5 @@
 // ─── Schema migrations — run on every boot, safe to re-run ──────────────────
-// Each migration is a raw SQL statement that adds a column if it doesn't exist.
-// SQLite doesn't support IF NOT EXISTS on ALTER TABLE, so we catch the error.
+// Check column existence before ALTER. Report actual migration errors to the caller.
 
 import { getRawSqlite } from "./index";
 
@@ -11,8 +10,6 @@ const MIGRATIONS: string[] = [
   `ALTER TABLE trades ADD COLUMN trade_ref TEXT`,
   // v3 — actual exit price (separate from take-profit target)
   `ALTER TABLE trades ADD COLUMN exit_price REAL`,
-  // v3b — copy existing target_price values into exit_price (idempotent)
-  `UPDATE trades SET exit_price = target_price WHERE exit_price IS NULL AND target_price IS NOT NULL`,
   // v4 — account archiving (soft archive, preserves trade data)
   `ALTER TABLE accounts ADD COLUMN is_archived INTEGER NOT NULL DEFAULT 0`,
   // v5 — entry/exit/additional trade screenshots with per-image descriptions
@@ -102,10 +99,8 @@ const MIGRATIONS: string[] = [
   // Login credentials themselves live in the OS keyring, never in this DB.
   `ALTER TABLE account_profiles ADD COLUMN tradelocker_account_id TEXT`,
   `ALTER TABLE account_profiles ADD COLUMN tradelocker_acc_num TEXT`,
-  // v12 — Phase 6: idempotency backstop so a repeated/restarted TradeLocker
-  // sync can never insert a second execution (and therefore second Trade Log
-  // record) for the same broker position.
-  `CREATE UNIQUE INDEX IF NOT EXISTS idx_executions_account_broker_position ON executions(account_id, broker_position_id)`,
+  // The old v12 index is superseded by v16. Recreating it on each boot
+  // rejects valid IDs that two different brokers have in common.
   // v13 — Phase 8: link an account_profile to its OANDA trading account, and
   // tag each execution with which broker's sync owns it — TradeLocker and
   // OANDA syncs share the executions table keyed by broker_position_id, and
@@ -134,19 +129,37 @@ const MIGRATIONS: string[] = [
   // and an OANDA trade that happen to share the same broker-issued numeric
   // id, on an account linked to both brokers, could collide undetected.
   // Recreate it including the broker column that v13 added.
-  `DROP INDEX IF EXISTS idx_executions_account_broker_position`,
   `CREATE UNIQUE INDEX IF NOT EXISTS idx_executions_unique_position_per_broker ON executions(account_id, broker, broker_position_id)`,
+  `DROP INDEX IF EXISTS idx_executions_account_broker_position`,
+  // v17 — favorite instrument pairs + inspiration slideshow folder, moved off
+  // localStorage (which was not reliably persisting) and into the DB
+  `ALTER TABLE app_settings ADD COLUMN favorite_pairs TEXT`,
+  `ALTER TABLE app_settings ADD COLUMN slideshow_folder TEXT`,
 ];
 
-export async function runMigrations(): Promise<void> {
+let migrating: Promise<void> | undefined;
+
+export function runMigrations(): Promise<void> {
+  // Both StrictMode mounts share a single migration pass.
+  return migrating ??= applyMigrations().catch(error => {
+    migrating = undefined;
+    throw error;
+  });
+}
+
+async function applyMigrations(): Promise<void> {
   const sqlite = getRawSqlite();
   for (const sql of MIGRATIONS) {
-    try {
-      await sqlite.execute(sql, []);
-      console.log("[migrations] applied:", sql);
-    } catch {
-      // "duplicate column name" — already exists, safe to ignore
+    const add = /^ALTER TABLE (\w+) ADD COLUMN (\w+)/i.exec(sql);
+    if (add) {
+      const columns = await sqlite.select<{ name: string }[]>(`PRAGMA table_info(${add[1]})`);
+      if (columns.some(column => column.name === add[2])) continue;
+    }
+    await sqlite.execute(sql, []);
+    // Populate only on the original v3 upgrade. Reopening the app must not
+    // fill in missing exit prices on newer, still-open trades.
+    if (add?.[1] === "trades" && add[2] === "exit_price") {
+      await sqlite.execute("UPDATE trades SET exit_price = target_price WHERE exit_price IS NULL AND target_price IS NOT NULL", []);
     }
   }
-  console.log("[migrations] ✓ done");
 }

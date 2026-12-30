@@ -23,6 +23,7 @@ import { FatigueTimer }              from "../components/dashboard/FatigueTimer"
 import { RiskCalculatorPlaceholder } from "../components/dashboard/RiskCalculatorPlaceholder";
 import { TradeLogPreview }           from "../components/dashboard/TradeLogPreview";
 import { CalendarPanel }             from "../components/dashboard/CalendarPanel";
+import { useWorkspaceState } from "../lib/workspace";
 import { useDashboardData }          from "../hooks/useDashboardData";
 import { useTheme }                  from "../theme/ThemeContext";
 import { getTradesByDate, type Trade } from "../db/queries";
@@ -37,7 +38,9 @@ export function Dashboard() {
   const { data, loading } = useDashboardData();
   const { setThemeState } = useTheme();
   const { ready }         = useDatabase();
-  const [selectedDate, setSelectedDate] = useState<string | null>(null);
+  const [pickedDate, setPickedDate] = useWorkspaceState<string | null>("dashboard.pickedDate", null,
+    v => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) && Number.isFinite(Date.parse(v)) ? v : undefined);
+  const [selectedDate, setSelectedDate] = useState(pickedDate);
   const [selectedTrades, setSelectedTrades] = useState<Trade[]>([]);
   const userSelectedRef = useRef(false);
 
@@ -48,14 +51,17 @@ export function Dashboard() {
   }, [data.account, data.todayStats, setThemeState]);
 
   const handleSelectDate = useCallback(async (date: string, isUserAction = true) => {
-    if (isUserAction) userSelectedRef.current = true;
+    if (isUserAction) {
+      userSelectedRef.current = true;
+      setPickedDate(date);
+    }
     setSelectedDate(date);
     if (!data.account || !ready) return;
     try {
       const t = await getTradesByDate(data.account.id, date);
       setSelectedTrades(t);
     } catch { setSelectedTrades([]); }
-  }, [data.account, ready]);
+  }, [data.account, ready, setPickedDate]);
 
   // Default to the most recent day with trade activity until the user picks a different day or logs a new trade
   useEffect(() => {
@@ -63,17 +69,18 @@ export function Dashboard() {
     const lastActiveDay = data.calendarDays
       .filter(d => d.tradeCount > 0)
       .reduce((latest, d) => (!latest || d.date > latest ? d.date : latest), "");
-    handleSelectDate(lastActiveDay || todayStr(), false);
-  }, [data.calendarDays, data.account, ready, handleSelectDate]);
+    handleSelectDate(pickedDate ?? (lastActiveDay || todayStr()), false);
+  }, [data.calendarDays, data.account, ready, handleSelectDate, pickedDate]);
 
   const handleTradeChanged = useCallback((opts?: { isNewTrade?: boolean; jumpToDay?: string }) => {
     if (opts?.isNewTrade) {
+      setPickedDate(null);
       userSelectedRef.current = false;
       handleSelectDate(opts.jumpToDay ?? todayStr(), false);
     } else if (selectedDate) {
       handleSelectDate(selectedDate, false);
     }
-  }, [selectedDate, handleSelectDate]);
+  }, [selectedDate, handleSelectDate, setPickedDate]);
 
   if (loading) {
     return (
@@ -146,7 +153,7 @@ export function Dashboard() {
 
         {/* TradeLogPreview — half-width centre-bottom, rows 8–12 */}
         <div style={{ gridColumn: "4 / 8", gridRow: "8 / 13" }}>
-          <TradeLogPreview trades={selectedTrades} selectedDate={selectedDate} onTradeChanged={handleTradeChanged} />
+          <TradeLogPreview hasAccount={!!data.account} trades={selectedTrades} selectedDate={selectedDate} onTradeChanged={handleTradeChanged} />
         </div>
 
         {/* CalendarPanel — wide right-bottom, rows 8–13 */}

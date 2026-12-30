@@ -1,0 +1,14 @@
+{
+  "bundle": {
+    "macOS": {
+      "signingIdentity": "-"
+    },
+    "resources": {
+      "../public/alert-sounds/TradeMirror-chime.wav": "TradeMirror-chime.wav",
+      "../public/alert-sounds/TradeMirror-beep.wav": "TradeMirror-beep.wav",
+      "../public/alert-sounds/TradeMirror-bell.wav": "TradeMirror-bell.wav",
+      "../public/alert-sounds/TradeMirror-pulse.wav": "TradeMirror-pulse.wav",
+      "../TradeMirror_Alert_Test/price_alert.py": "alerts/price_alert.py"
+    }
+  }
+}

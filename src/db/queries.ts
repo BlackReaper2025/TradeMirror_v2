@@ -59,6 +59,47 @@ export async function upsertSelectedAccount(accountId: string) {
     });
 }
 
+export async function getFavoritePairsFromDb(): Promise<string[]> {
+  const settings = await getSettings();
+  // An upgraded Windows installation may still have the original WebView values.
+  const value = settings?.favoritePairs ?? localStorage.getItem("tm_favorite_pairs");
+  if (!value) return [];
+  try {
+    const parsed: unknown = JSON.parse(value);
+    return Array.isArray(parsed) ? parsed.filter((p): p is string => typeof p === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function setFavoritePairsInDb(pairs: string[]) {
+  const db = getDb();
+  const json = JSON.stringify(pairs);
+  await db
+    .insert(appSettings)
+    .values({ id: 1, favoritePairs: json })
+    .onConflictDoUpdate({
+      target: appSettings.id,
+      set: { favoritePairs: json },
+    });
+}
+
+export async function getSlideshowFolderFromDb(): Promise<string> {
+  const settings = await getSettings();
+  return settings?.slideshowFolder ?? localStorage.getItem("tm_slideshow_folder") ?? "";
+}
+
+export async function setSlideshowFolderInDb(path: string) {
+  const db = getDb();
+  await db
+    .insert(appSettings)
+    .values({ id: 1, slideshowFolder: path })
+    .onConflictDoUpdate({
+      target: appSettings.id,
+      set: { slideshowFolder: path },
+    });
+}
+
 // ─── Accounts ─────────────────────────────────────────────────────────────────
 
 export async function createAccount(data: {
@@ -90,6 +131,13 @@ export async function getActiveAccounts(): Promise<Account[]> {
   return db.select().from(accounts).where(
     and(eq(accounts.isActive, true), eq(accounts.isArchived, false))
   );
+}
+
+// A soft-deleted or archived ID may remain selected after the last account
+// was removed. Never fall back to a hard-coded demo account.
+export async function getSelectedAccount(): Promise<Account | null> {
+  const [settings, active] = await Promise.all([getSettings(), getActiveAccounts()]);
+  return active.find(a => a.id === settings?.selectedAccountId) ?? active[0] ?? null;
 }
 
 export async function getArchivedAccounts(): Promise<Account[]> {

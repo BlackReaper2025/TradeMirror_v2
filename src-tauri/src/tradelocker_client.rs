@@ -46,7 +46,7 @@ fn with_retries(
         match f() {
             Ok(resp) => return Ok(resp),
             Err(e) => {
-                last_err = format!("TradeLocker network error: {}", e);
+                last_err = format!("TradeLocker network error: {}", e.without_url());
                 if i + 1 < attempts {
                     std::thread::sleep(Duration::from_millis(500 * 2u64.pow(i)));
                 }
@@ -122,14 +122,11 @@ fn do_login(email: &str, password: &str, server: &str, env: &str) -> Result<(Str
     let resp = with_retries(3, || client().post(&url).json(&body).send())?;
     if !resp.status().is_success() {
         let status = resp.status();
-        let text = resp.text().unwrap_or_default();
-        eprintln!("[tradelocker] login rejected for {} on {} ({}): {}", email, server, status, text);
-        return Err(format!("TradeLocker login rejected ({}): {}", status, text));
+        return Err(format!("TradeLocker login rejected ({})", status));
     }
     let parsed: TokenResponse = resp
         .json()
-        .map_err(|e| format!("TradeLocker login response could not be parsed: {}", e))?;
-    println!("[tradelocker] logged in as {} on {} ({})", email, server, env);
+        .map_err(|_| "TradeLocker login response could not be parsed".to_string())?;
     Ok((parsed.access_token, parsed.refresh_token))
 }
 
@@ -139,12 +136,11 @@ fn do_refresh(refresh_token: &str, env: &str) -> Result<(String, String), String
     let resp = with_retries(3, || client().post(&url).json(&body).send())?;
     if !resp.status().is_success() {
         let status = resp.status();
-        let text = resp.text().unwrap_or_default();
-        return Err(format!("TradeLocker session refresh rejected ({}): {}", status, text));
+        return Err(format!("TradeLocker session refresh rejected ({})", status));
     }
     let parsed: TokenResponse = resp
         .json()
-        .map_err(|e| format!("TradeLocker refresh response could not be parsed: {}", e))?;
+        .map_err(|_| "TradeLocker refresh response could not be parsed".to_string())?;
     Ok((parsed.access_token, parsed.refresh_token))
 }
 
@@ -211,18 +207,15 @@ fn trade_get(path: &str, acc_num: &str) -> Result<serde_json::Value, String> {
 
     let mut resp = send(&access_token)?;
     if resp.status().as_u16() == 401 {
-        println!("[tradelocker] access token expired, refreshing session for {}", path);
         access_token = refresh_session_if_needed(&env, &access_token, &refresh_token)?;
         resp = send(&access_token)?;
     }
     if !resp.status().is_success() {
         let status = resp.status();
-        let text = resp.text().unwrap_or_default();
-        eprintln!("[tradelocker] request to {} failed ({}): {}", path, status, text);
-        return Err(format!("TradeLocker request to {} failed ({}): {}", path, status, text));
+        return Err(format!("TradeLocker account request failed ({})", status));
     }
     resp.json::<serde_json::Value>()
-        .map_err(|e| format!("TradeLocker response for {} could not be parsed: {}", path, e))
+        .map_err(|_| "TradeLocker response could not be parsed".to_string())
 }
 
 // ─── Config-driven column names ───────────────────────────────────────────────
@@ -280,12 +273,11 @@ fn fetch_all_accounts(access_token: &str, env: &str) -> Result<Vec<TlAccountSumm
     })?;
     if !resp.status().is_success() {
         let status = resp.status();
-        let text = resp.text().unwrap_or_default();
-        return Err(format!("TradeLocker all-accounts request failed ({}): {}", status, text));
+        return Err(format!("TradeLocker all-accounts request failed ({})", status));
     }
     let parsed: AllAccountsResponse = resp
         .json()
-        .map_err(|e| format!("TradeLocker all-accounts response could not be parsed: {}", e))?;
+        .map_err(|_| "TradeLocker all-accounts response could not be parsed".to_string())?;
     Ok(parsed.accounts)
 }
 
@@ -401,7 +393,7 @@ struct InstrumentsData {
 pub fn get_instruments(account_id: &str, acc_num: &str) -> Result<Vec<TlInstrument>, String> {
     let raw = trade_get(&format!("/trade/accounts/{}/instruments", account_id), acc_num)?;
     let data: InstrumentsData = serde_json::from_value(raw.get("d").cloned().unwrap_or(serde_json::Value::Null))
-        .map_err(|e| format!("TradeLocker instruments response could not be parsed: {}", e))?;
+        .map_err(|_| "TradeLocker instruments response could not be parsed".to_string())?;
     Ok(data.instruments)
 }
 

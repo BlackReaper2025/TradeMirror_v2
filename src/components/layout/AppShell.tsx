@@ -1,17 +1,18 @@
-import { useEffect, useState, ReactNode } from "react";
+import { useEffect, ReactNode } from "react";
 import { Maximize2, Minimize2 } from "lucide-react";
 import { Sidebar, Page } from "./Sidebar";
 import { useFullscreen } from "../../hooks/useFullscreen";
 import { RadialGlowBackground } from "../backgrounds/RadialGlowBackground";
 import { sidebarEvents } from "../../lib/sidebarEvents";
+import { useWorkspaceChoice, useWorkspaceFlag } from "../../lib/workspace";
 
 interface AppShellProps {
   children: (page: Page) => ReactNode;
 }
 
 export function AppShell({ children }: AppShellProps) {
-  const [activePage, setActivePage] = useState<Page>("dashboard");
-  const [collapsed,  setCollapsed]  = useState(false);
+  const [activePage, setActivePage] = useWorkspaceChoice<Page>("page", "dashboard", ["dashboard", "trade-log", "analytics-v3", "settings"]);
+  const [collapsed,  setCollapsed]  = useWorkspaceFlag("sidebarCollapsed", false);
   const { isFullscreen, toggle: toggleFullscreen } = useFullscreen();
 
   // Analytics V3's "collapse panels around chart" button mirrors its state

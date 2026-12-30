@@ -5,11 +5,9 @@
 // Indices/oil trade in whole-point-ish increments and gold/silver in far
 // fewer significant decimals than a forex pip (0.00001) — showing them at
 // forex precision produces meaningless trailing digits (e.g. "7786.40000").
-// `price`, when known, drops 2 more decimals once the value is over 100 —
-// covers JPY crosses (e.g. USD/JPY ~157) that are otherwise indistinguishable
-// from other forex pairs by symbol alone, since the same pair can occasionally
-// cross the 100 threshold (AUD/JPY, NZD/JPY) depending on market conditions.
 export function decimalsForPair(pair: string, price?: number): number {
+  // Yen quotes retain three decimals even when a chart straddles 100.
+  if (pair.endsWith("/JPY")) return 3;
   if (pair === "US100") return 1; // always 1 decimal, regardless of price
   if (pair === "US500") return 2; // always 2 decimals, regardless of price
   // Global indices all quote at 1 decimal on OANDA regardless of price level

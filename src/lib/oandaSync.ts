@@ -10,10 +10,11 @@
 // from ever considering a TradeLocker-owned row "closed" (or vice versa) if
 // one TradeMirror account were ever linked to both brokers.
 
+import { closeSettledIdea, insertBrokerPosition, positionIds } from "./brokerRecords";
 import { invoke } from "@tauri-apps/api/core";
 import { eq, and, isNotNull } from "drizzle-orm";
 import { getDb } from "../db/index";
-import { trades, executions, tradeIdeas } from "../db/schema";
+import { trades, executions } from "../db/schema";
 import { getAccountProfile, recalculateDailyStats, updateAccountBalance } from "../db/queries";
 import { tradeEvents } from "./tradeEvents";
 import { looksLikeStopOut, recordStopOutCooldown } from "./riskEngine";
@@ -103,7 +104,8 @@ export async function syncOandaAccount(accountId: string): Promise<OandaSyncResu
   let openTrades: OandaTrade[] = [];
   try {
     const res = await invoke<{ trades: OandaTrade[] }>("oanda_get_open_trades", { accountId: oandaAccountId });
-    openTrades = res.trades ?? [];
+    if (!Array.isArray(res.trades)) throw new Error("OANDA returned no open-trades list.");
+    openTrades = res.trades;
   } catch (err) {
     result.errors.push(String(err));
     return result;
@@ -132,10 +134,9 @@ export async function syncOandaAccount(accountId: string): Promise<OandaSyncResu
       .limit(1);
 
     if (existing.length === 0) {
-      const ideaId  = `idea-oanda-${brokerPositionId}`;
-      const tradeId = `t-oanda-${brokerPositionId}`;
+      const { ideaId, tradeId, executionId } = positionIds("oanda", accountId, brokerPositionId);
       try {
-        await db.insert(tradeIdeas).values({
+        await insertBrokerPosition({
           id: ideaId, symbol, direction: side, orderType: "market",
           intendedEntry: entryPrice ?? undefined,
           intendedStop: stopPrice ?? undefined,
@@ -143,8 +144,7 @@ export async function syncOandaAccount(accountId: string): Promise<OandaSyncResu
           lifecycleState: "open",
           disciplineState: "Synced from OANDA — opened outside TradeMirror's planning flow.",
           createdAt: openedAtIso,
-        });
-        await db.insert(trades).values({
+        }, {
           id: tradeId, accountId, openedAt: openedAtIso,
           instrument: symbol, side,
           entryPrice: entryPrice ?? undefined,
@@ -152,9 +152,8 @@ export async function syncOandaAccount(accountId: string): Promise<OandaSyncResu
           targetPrice: targetPrice ?? undefined,
           size: qty ?? undefined,
           tradeRef: brokerPositionId,
-        });
-        await db.insert(executions).values({
-          id: `exec-oanda-${brokerPositionId}`, tradeIdeaId: ideaId, accountId, tradeId,
+        }, {
+          id: executionId, tradeIdeaId: ideaId, accountId, tradeId,
           broker: "oanda", brokerPositionId, status: "open",
           entryPrice: entryPrice ?? undefined,
           stopPrice: stopPrice ?? undefined,
@@ -227,10 +226,12 @@ export async function syncOandaAccount(accountId: string): Promise<OandaSyncResu
     if (history === null) {
       try {
         const res = await invoke<{ trades: OandaTrade[] }>("oanda_get_trades_history", { accountId: oandaAccountId });
-        history = res.trades ?? [];
+        if (!Array.isArray(res.trades)) throw new Error("OANDA returned no trade history.");
+        history = res.trades;
       } catch (err) {
         result.errors.push(String(err));
-        history = [];
+        // Retry next time. A failed history request is not a closing fill.
+        break;
       }
     }
     const closed = history.find((t) => String(t.id) === exec.brokerPositionId);
@@ -262,6 +263,7 @@ export async function syncOandaAccount(accountId: string): Promise<OandaSyncResu
       closedAt: closedAtIso,
       pnl: pnl ?? undefined,
     }).where(eq(executions.id, exec.id));
+    await closeSettledIdea(exec.tradeIdeaId, closedAtIso);
     result.closed++;
   }
 

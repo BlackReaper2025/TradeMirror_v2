@@ -1,12 +1,25 @@
 // ─── User preferences — backed by localStorage ───────────────────────────────
 // These are UI preferences that don't need to live in the DB.
 // Components listen to the "tm:prefs-changed" window event to react to updates.
+//
+// Exception: favoritePairs and slideshowFolder are backed by the SQLite
+// app_settings table (see loadPreferencesFromDb below), not localStorage —
+// WKWebView's localStorage was found to not reliably persist to disk here.
+
+import { invoke } from "@tauri-apps/api/core";
+import { homeDir, join } from "@tauri-apps/api/path";
+import { decodeReversalMirror } from "./reversalGroups";
+import {
+  getFavoritePairsFromDb,
+  setFavoritePairsInDb,
+  getSlideshowFolderFromDb,
+  setSlideshowFolderInDb,
+} from "../db/queries";
 
 export type TimeFormat = "12h" | "24h";
 
 const KEYS = {
   timeFormat:        "tm_time_format",
-  slideshowFolder:   "tm_slideshow_folder",
   slideshowInterval: "tm_slideshow_interval",
   treasuryAuctionsBackfilled: "tm_treasury_auctions_backfilled",
 } as const;
@@ -58,12 +71,17 @@ export function setAccountBrokerUrl(accountId: string, url: string): void {
   window.dispatchEvent(new CustomEvent("tm:prefs-changed"));
 }
 
+let slideshowFolderCache = "";
+
 export function getSlideshowFolder(): string {
-  return localStorage.getItem(KEYS.slideshowFolder) ?? "";
+  return slideshowFolderCache;
 }
 export function setSlideshowFolder(path: string): void {
-  localStorage.setItem(KEYS.slideshowFolder, path);
+  slideshowFolderCache = path;
   window.dispatchEvent(new CustomEvent("tm:prefs-changed"));
+  void setSlideshowFolderInDb(path).catch((err) =>
+    console.error("[preferences] Failed to save slideshow folder:", err)
+  );
 }
 
 export function getSlideshowInterval(): number {
@@ -110,42 +128,52 @@ export function setQuotesIdx(idx: number): void {
   localStorage.setItem("tm_quotes_idx", String(idx));
 }
 
-const FAVORITE_PAIRS_KEY = "tm_favorite_pairs";
+let favoritePairsCache: string[] = [];
+
+function persistFavoritePairs(pairs: string[]): void {
+  favoritePairsCache = pairs;
+  window.dispatchEvent(new CustomEvent("tm:prefs-changed"));
+  void setFavoritePairsInDb(pairs).catch((err) =>
+    console.error("[preferences] Failed to save favorite pairs:", err)
+  );
+}
 
 export function getFavoritePairs(): string[] {
-  try {
-    const raw = localStorage.getItem(FAVORITE_PAIRS_KEY);
-    if (!raw) return [];
-    const parsed: unknown = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed.filter((p): p is string => typeof p === "string") : [];
-  } catch {
-    return [];
-  }
+  return favoritePairsCache;
 }
 export function isFavoritePair(pair: string): boolean {
-  return getFavoritePairs().includes(pair);
+  return favoritePairsCache.includes(pair);
 }
 export function addFavoritePair(pair: string): void {
-  const cur = getFavoritePairs();
-  if (cur.includes(pair)) return;
-  localStorage.setItem(FAVORITE_PAIRS_KEY, JSON.stringify([...cur, pair]));
-  window.dispatchEvent(new CustomEvent("tm:prefs-changed"));
+  if (favoritePairsCache.includes(pair)) return;
+  persistFavoritePairs([...favoritePairsCache, pair]);
 }
 export function removeFavoritePair(pair: string): void {
-  localStorage.setItem(FAVORITE_PAIRS_KEY, JSON.stringify(getFavoritePairs().filter((p) => p !== pair)));
-  window.dispatchEvent(new CustomEvent("tm:prefs-changed"));
+  persistFavoritePairs(favoritePairsCache.filter((p) => p !== pair));
 }
 export function toggleFavoritePair(pair: string): void {
   if (isFavoritePair(pair)) removeFavoritePair(pair); else addFavoritePair(pair);
 }
 // Drag-and-drop reorder — moves `pair` to sit at `toIndex` in the list.
 export function reorderFavoritePairs(pair: string, toIndex: number): void {
-  const cur = getFavoritePairs();
+  const cur = [...favoritePairsCache];
   const from = cur.indexOf(pair);
   if (from === -1) return;
   cur.splice(from, 1);
   cur.splice(Math.max(0, Math.min(toIndex, cur.length)), 0, pair);
-  localStorage.setItem(FAVORITE_PAIRS_KEY, JSON.stringify(cur));
+  persistFavoritePairs(cur);
+}
+
+// Loads favoritePairs + slideshowFolder from the DB into the in-memory cache.
+// Must be called once after initDb() succeeds (see DatabaseProvider) — until
+// it resolves, getFavoritePairs()/getSlideshowFolder() return empty defaults.
+export async function loadPreferencesFromDb(): Promise<void> {
+  const [pairs, folder] = await Promise.all([
+    getFavoritePairsFromDb(),
+    getSlideshowFolderFromDb(),
+  ]);
+  favoritePairsCache = pairs;
+  slideshowFolderCache = folder;
   window.dispatchEvent(new CustomEvent("tm:prefs-changed"));
 }
 
@@ -323,12 +351,12 @@ export function setLastChartSelection(pair: string, chartTf: string): void {
 // scoped per pair+tf). Turning Sessions on for EUR/USD and expecting it
 // still on after switching to GBP/USD or restarting the app means this is
 // meant to behave like a standing display preference, not per-chart state.
-// Only the single (non-Quad-View) chart reads/writes this — 4 independent
-// Quad View tiles sharing one stored toggle set would otherwise clobber
-// each other every time any one of them changed something.
+// The single chart keeps its original key. Each Quad View tile owns a
+// separate toolbar, even when two tiles are showing the same instrument.
 export interface ChartViewSettings {
   viewMode: "candles" | "line";
   activeInds: string[];
+  showRsi14: boolean;
   candleColorScheme: "default" | "tradingview";
   showDailyZones: boolean;
   show4HZones: boolean;
@@ -351,6 +379,7 @@ export interface ChartViewSettings {
 const DEFAULT_CHART_VIEW_SETTINGS: ChartViewSettings = {
   viewMode: "candles",
   activeInds: ["volume"],
+  showRsi14: true,
   candleColorScheme: "tradingview",
   showDailyZones: false, show4HZones: false, show1HZones: false, show15MZones: false, show5MZones: false,
   showWeeklyTrend: true, showDailyTrend: false, show4HTrend: false, show1HTrend: false, show15MTrend: false,
@@ -361,17 +390,20 @@ const DEFAULT_CHART_VIEW_SETTINGS: ChartViewSettings = {
   sessionVisibility: { tokyo: true, london: true, newyork: true },
   sessionBackCount: 5,
 };
-const CHART_VIEW_SETTINGS_KEY = "tm_chart_view_settings";
+function chartViewKey(slot?: number) {
+  return slot === undefined ? "tm_chart_view_settings" : "tm_quad_chart_view_" + slot;
+}
 
-export function getChartViewSettings(): ChartViewSettings {
+export function getChartViewSettings(slot?: number): ChartViewSettings {
   const d = DEFAULT_CHART_VIEW_SETTINGS;
   try {
-    const raw = localStorage.getItem(CHART_VIEW_SETTINGS_KEY);
+    const raw = localStorage.getItem(chartViewKey(slot));
     if (!raw) return d;
     const p = JSON.parse(raw) as Partial<ChartViewSettings>;
     return {
       viewMode: p.viewMode === "line" ? "line" : d.viewMode,
       activeInds: Array.isArray(p.activeInds) && p.activeInds.every((v) => typeof v === "string") ? p.activeInds : d.activeInds,
+      showRsi14: typeof p.showRsi14 === "boolean" ? p.showRsi14 : d.showRsi14,
       candleColorScheme: p.candleColorScheme === "default" || p.candleColorScheme === "tradingview" ? p.candleColorScheme : d.candleColorScheme,
       showDailyZones: typeof p.showDailyZones === "boolean" ? p.showDailyZones : d.showDailyZones,
       show4HZones: typeof p.show4HZones === "boolean" ? p.show4HZones : d.show4HZones,
@@ -401,29 +433,71 @@ export function getChartViewSettings(): ChartViewSettings {
     return d;
   }
 }
-export function setChartViewSettings(settings: ChartViewSettings): void {
-  localStorage.setItem(CHART_VIEW_SETTINGS_KEY, JSON.stringify(settings));
+export function setChartViewSettings(settings: ChartViewSettings, slot?: number): void {
+  localStorage.setItem(chartViewKey(slot), JSON.stringify(settings));
 }
 
-export function getAnalyticsPanelOrder(defaultOrder: string[]): string[] {
+export function getAnalyticsPanelOrder(defaultOrder: string[], addedStacks: string[] = []): string[] {
   try {
     const raw = localStorage.getItem("tm_analytics_panel_order_v10");
     if (!raw) return [...defaultOrder];
     const saved = JSON.parse(raw) as unknown;
-    const ids = saved as unknown[];
+    if (!Array.isArray(saved)) return [...defaultOrder];
+    // Ignore retired pinned panels while preserving the order of the draggable cards.
+    if (saved[0] === "ai-synthesis") saved.splice(0, saved[1] === "ai-chat" ? 2 : 1);
+    // Insert the new strategy slots without resetting users' existing grid swaps.
+    const legacy = saved.length !== defaultOrder.length;
+    const expected = legacy ? defaultOrder.filter(id => !addedStacks.includes(id)) : defaultOrder;
     if (
-      !Array.isArray(ids) ||
-      ids.length !== defaultOrder.length ||
-      !ids.every((id): id is string => typeof id === "string" && defaultOrder.includes(id)) ||
-      new Set(ids).size !== ids.length || // reject duplicates
-      ids[0] !== defaultOrder[0] ||       // pinned slot 0 must match
-      ids[1] !== defaultOrder[1]          // pinned slot 1 must match
+      saved.length !== expected.length ||
+      !saved.every(id => expected.includes(id)) ||
+      new Set(saved).size !== saved.length
     ) return [...defaultOrder];
-    return ids as string[];
+    if (!legacy) return saved;
+    let oldSlot = 0;
+    return defaultOrder.map(id => addedStacks.includes(id) ? id : saved[oldSlot++]);
   } catch {
     return [...defaultOrder];
   }
 }
 export function setAnalyticsPanelOrder(order: string[]): void {
   localStorage.setItem("tm_analytics_panel_order_v10", JSON.stringify(order));
+}
+
+// Independent of the draggable grid. Keep selection order across layout changes.
+const INDICATOR_FAVORITES_KEY = "tm_analytics_favorite_indicators";
+export function getFavoriteIndicators(available: readonly string[]): string[] {
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(INDICATOR_FAVORITES_KEY) ?? "[]");
+    if (!Array.isArray(saved)) return [];
+    return [...new Set(saved.filter((id): id is string => typeof id === "string" && available.includes(id)))];
+  } catch {
+    return [];
+  }
+}
+
+export function setFavoriteIndicators(ids: readonly string[]): void {
+  try {
+    localStorage.setItem(INDICATOR_FAVORITES_KEY, JSON.stringify(ids));
+  } catch {
+    // Keep the current selection usable if storage is unavailable.
+  }
+}
+
+// The companion's mirror can be the only copy of these choices after a
+// machine transfer. Restore the two shared fields before any chart mounts.
+// Leave the Mac's other indicator settings and drawings unchanged.
+export async function restoreReversalMirror(): Promise<void> {
+  try {
+    const imported = "tm_reversal_mirror_imported";
+    if (localStorage.getItem(imported) === "1") return;
+    const path = await join(await homeDir(), ".trademirror", "reversal_settings.json");
+    const mirror = decodeReversalMirror(await invoke<string>("read_credentials_file", { path }));
+    if (!mirror) return;
+    setReversalSettings({ ...getReversalSettings([]), patternGroups: mirror.patternGroups });
+    setChartViewSettings({ ...getChartViewSettings(), showTappedZone: mirror.showTappedZone });
+    localStorage.setItem(imported, "1");
+  } catch {
+    // First launch or no readable mirror. Keep the existing chart preferences.
+  }
 }

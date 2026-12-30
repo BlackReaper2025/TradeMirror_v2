@@ -3,7 +3,7 @@ import React, { useState, useMemo, useEffect } from "react";
 import { RotateCcw } from "lucide-react";
 import { Panel } from "../ui/Panel";
 import { useDatabase } from "../../db/DatabaseProvider";
-import { getSettings, getAccount } from "../../db/queries";
+import { getSelectedAccount } from "../../db/queries";
 
 // ─── helpers ──────────────────────────────────────────────────────────────────
 
@@ -104,8 +104,7 @@ export function RiskCalculatorPlaceholder() {
     if (!ready) return;
     (async () => {
       try {
-        const settings = await getSettings();
-        const account  = await getAccount(settings?.selectedAccountId ?? "acc-1");
+        const account = await getSelectedAccount();
         if (account) setAccountBalance(account.currentBalance);
       } catch { /* noop */ }
     })();

@@ -1,5 +1,6 @@
 // ─── EquityChart — standalone equity curve panel with timeframe selector ──────
 import React, { useState, useMemo, useEffect } from "react";
+import { useWorkspaceChoice } from "../../lib/workspace";
 import { invoke, convertFileSrc } from "@tauri-apps/api/core";
 import { getSlideshowFolder, getSlideshowInterval, getEquityPanelView, setEquityPanelView, getSlideshowIdx, setSlideshowIdx, getSlideshowPlaying, setSlideshowPlaying } from "../../lib/preferences";
 import {
@@ -295,7 +296,7 @@ interface Props {
 }
 
 export function EquityChart({ equityCurve, account, selectedDate }: Props) {
-  const [timeframe, setTimeframe]     = useState<Timeframe>("1D");
+  const [timeframe, setTimeframe]     = useWorkspaceChoice("dashboard.timeframe", "1D", TIMEFRAMES);
   const [candles, setCandles]         = useState<Candle[]>([]);
   const [intradayCurve, setIntraday]  = useState<Array<{ date: string; balance: number }>>([]);
   const [viewMode, setViewMode]     = useState<"chart" | "slideshow">(getEquityPanelView);
@@ -322,10 +323,13 @@ export function EquityChart({ equityCurve, account, selectedDate }: Props) {
     getHourlyCandles(account.id).then(setCandles).catch(() => setCandles([]));
   }, [timeframe, account?.id, ready, isCandle]);
 
-  // Switch to 1D whenever the user selects a calendar date
+  // The initial date arrives asynchronously. Only a subsequent selection
+  // should override the restored chart timeframe.
+  const previousDate = React.useRef(selectedDate);
   useEffect(() => {
-    if (selectedDate) setTimeframe("1D");
-  }, [selectedDate]);
+    if (previousDate.current && selectedDate && previousDate.current !== selectedDate) setTimeframe("1D");
+    previousDate.current = selectedDate;
+  }, [selectedDate, setTimeframe]);
 
   useEffect(() => {
     if (timeframe !== "1D" || !account || !ready) { setIntraday([]); return; }

@@ -1,6 +1,11 @@
 use tauri_plugin_sql::{Builder as SqlBuilder, Migration, MigrationKind};
 use tauri::Manager;
+use tauri_plugin_window_state::{StateFlags, WindowExt, DEFAULT_FILENAME};
 mod device_profile;
+mod alert_store;
+mod notifications;
+#[cfg(target_os = "macos")]
+mod chart_snapshot;
 
 // ─── List image files in a folder ─────────────────────────────────────────────
 
@@ -94,34 +99,24 @@ fn save_chart_screenshot(app: tauri::AppHandle, data_base64: String, kind: Strin
     Ok(dest.to_string_lossy().to_string())
 }
 
-// ─── Send Telegram test notification ─────────────────────────────────────────
-
+// Send a labeled preview without registering or triggering an alert.
 #[tauri::command]
-fn send_test_notification() -> Result<(), String> {
-    let token = std::fs::read_to_string(telegram_token_path())
-        .map_err(|e| format!("Could not read Telegram token: {}", e))?
-        .trim()
-        .to_string();
-    let chat_id = std::fs::read_to_string(telegram_chat_id_path())
-        .map_err(|e| format!("Could not read Telegram chat ID: {}", e))?
-        .trim()
-        .to_string();
-
-    let url = format!("https://api.telegram.org/bot{}/sendMessage", token);
-    reqwest::blocking::Client::new()
-        .post(&url)
-        .json(&serde_json::json!({
-            "chat_id": chat_id,
-            "text": "🔔 TradeMirror Test Notification\n\nAlert system is working correctly."
-        }))
-        .send()
-        .map_err(|e| format!("Telegram request failed: {}", e))?;
-
-    Ok(())
+async fn send_test_notification(title: String, body: String) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    notifications::post(&title, &format!("TEST · {body}"), None);
+    // Never block the main thread (including Mac sound playback) on the network.
+    tauri::async_runtime::spawn_blocking(move || {
+        send_telegram_message(format!("🔔 TEST · {title}\n{body}"))
+    })
+    .await
+    .map_err(|_| "Could not complete Telegram delivery.")?
 }
 
 #[tauri::command]
 fn send_telegram_message(text: String) -> Result<(), String> {
+    if !alert_store::telegram_alerts_enabled()? {
+        return Ok(());
+    }
     let token = std::fs::read_to_string(telegram_token_path())
         .map_err(|e| format!("Could not read Telegram token: {}", e))?
         .trim()
@@ -136,7 +131,8 @@ fn send_telegram_message(text: String) -> Result<(), String> {
         .post(&url)
         .json(&serde_json::json!({ "chat_id": chat_id, "text": text }))
         .send()
-        .map_err(|e| format!("Telegram request failed: {}", e))?;
+        .and_then(|response| response.error_for_status())
+        .map_err(|e| format!("Telegram request failed: {}", e.without_url()))?;
 
     Ok(())
 }
@@ -162,19 +158,37 @@ struct AlertEngineHandle(std::sync::Arc<std::sync::Mutex<Option<std::process::Ch
 /// that can briefly run concurrently with a not-yet-fully-torn-down app.
 struct AlertEngineShutdown(std::sync::Arc<std::sync::atomic::AtomicBool>);
 
+#[cfg(any(not(target_os = "macos"), debug_assertions))]
 fn alert_engine_dir() -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("..")
         .join("TradeMirror_Alert_Test")
 }
 
-fn spawn_alert_engine_process(dir: &std::path::Path, log_path: &std::path::Path) -> std::io::Result<std::process::Child> {
+fn spawn_alert_engine_process(
+    dir: &std::path::Path,
+    log_path: &std::path::Path,
+    _device: device_profile::DeviceId,
+) -> std::io::Result<std::process::Child> {
     let log_file = std::fs::OpenOptions::new().create(true).append(true).open(log_path)?;
+    #[cfg(target_os = "macos")]
+    let mut cmd = {
+        // Finder doesn't inherit the interactive shell's Python or PATH.
+        let python = std::path::Path::new(&home_dir())
+            .join("Library/Application Support/TradeMirror Runtime/venv/bin/python");
+        let mut python = std::process::Command::new(python);
+        python.args(["-I", "-B", "-u"]);
+        python.env("TRADEMIRROR_NOTIFICATION_PIPE", "1");
+        python.env("TRADEMIRROR_DEVICE", _device.as_str());
+        python.stdout(std::process::Stdio::piped());
+        python.env("TRADEMIRROR_PARENT_PID", std::process::id().to_string());
+        python
+    };
+    #[cfg(not(target_os = "macos"))]
     let mut cmd = std::process::Command::new("python");
-    cmd.arg("price_alert.py")
-        .current_dir(dir)
-        .stdout(log_file.try_clone()?)
-        .stderr(log_file);
+    #[cfg(not(target_os = "macos"))]
+    cmd.stdout(log_file.try_clone()?);
+    cmd.arg("price_alert.py").current_dir(dir).stderr(log_file);
 
     #[cfg(windows)]
     {
@@ -183,7 +197,16 @@ fn spawn_alert_engine_process(dir: &std::path::Path, log_path: &std::path::Path)
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
 
-    cmd.spawn()
+    let child = cmd.spawn()?;
+    #[cfg(target_os = "macos")]
+    let child = {
+        let mut child = child;
+        if let Some(stream) = child.stdout.take() {
+            notifications::listen(stream);
+        }
+        child
+    };
+    Ok(child)
 }
 
 /// Creates a Windows Job Object with JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE so the
@@ -212,11 +235,12 @@ fn create_alert_engine_job() -> Option<win32job::Job> {
 /// after a short backoff. `handle` always holds the currently-running
 /// child (or None while restarting) so app shutdown can kill it.
 fn run_alert_engine_supervisor(
+    dir: std::path::PathBuf,
+    device: device_profile::DeviceId,
     handle: std::sync::Arc<std::sync::Mutex<Option<std::process::Child>>>,
     shutdown: std::sync::Arc<std::sync::atomic::AtomicBool>,
 ) {
     use std::sync::atomic::Ordering;
-    let dir = alert_engine_dir();
     let log_path = std::path::Path::new(&home_dir()).join(".trademirror").join("alert_engine.log");
 
     // Created once and kept alive for the life of this thread (i.e. the app).
@@ -227,7 +251,7 @@ fn run_alert_engine_supervisor(
     let job = create_alert_engine_job();
 
     while !shutdown.load(Ordering::SeqCst) {
-        match spawn_alert_engine_process(&dir, &log_path) {
+        match spawn_alert_engine_process(&dir, &log_path, device) {
             Ok(child) => {
                 println!("[alert-engine] started (pid {})", child.id());
 
@@ -239,7 +263,16 @@ fn run_alert_engine_supervisor(
                     }
                 }
 
-                *handle.lock().unwrap() = Some(child);
+                {
+                    let mut guard = handle.lock().unwrap();
+                    if shutdown.load(Ordering::SeqCst) {
+                        let mut child = child;
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        return;
+                    }
+                    *guard = Some(child);
+                }
 
                 // Poll rather than block on Child::wait() so app shutdown can
                 // still take the lock and kill this child at any moment.
@@ -254,7 +287,10 @@ fn run_alert_engine_supervisor(
                     drop(guard);
                     if exited { break; }
                 }
-                *handle.lock().unwrap() = None;
+                if let Some(mut child) = handle.lock().unwrap().take() {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                }
             }
             Err(e) => {
                 eprintln!("[alert-engine] failed to start: {}", e);
@@ -634,7 +670,14 @@ struct EconomicEvent {
 }
 
 #[tauri::command]
-fn get_economic_calendar(app: tauri::AppHandle) -> Result<Vec<EconomicEvent>, String> {
+async fn get_economic_calendar(app: tauri::AppHandle) -> Result<Vec<EconomicEvent>, String> {
+    // Don't block the webview's cache read behind the network request.
+    tauri::async_runtime::spawn_blocking(move || fetch_economic_calendar(app))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+fn fetch_economic_calendar(app: tauri::AppHandle) -> Result<Vec<EconomicEvent>, String> {
     let client = reqwest::blocking::Client::builder()
         .timeout(std::time::Duration::from_secs(8))
         .user_agent("Mozilla/5.0 (compatible; TradeMirror/1.0)")
@@ -650,10 +693,13 @@ fn get_economic_calendar(app: tauri::AppHandle) -> Result<Vec<EconomicEvent>, St
     // rate-limit budget. Late in the calendar week (Fri/Sat) "thisweek" will
     // legitimately thin out toward zero remaining events; that's a ceiling of
     // this data source, not something fixable client-side.
-    let events: Vec<EconomicEvent> = client
+    let response = client
         .get("https://nfs.faireconomy.media/ff_calendar_thisweek.json")
-        .send().map_err(|e| format!("request: {}", e))?
-        .json::<Vec<EconomicEvent>>()
+        .send().map_err(|e| format!("request: {}", e))?;
+    if !response.status().is_success() {
+        return Err(format!("Calendar HTTP {}", response.status().as_u16()));
+    }
+    let events = response.json::<Vec<EconomicEvent>>()
         .map_err(|e| format!("parse: {}", e))?;
 
     // Best-effort persistence: this feed drops every event once it scrolls out
@@ -696,19 +742,22 @@ fn get_stored_economic_events(app: tauri::AppHandle) -> Result<Vec<EconomicEvent
 struct TreasuryAuction {
     cusip: String,
     security_term: String,
+    // TreasuryDirect renamed fields on both the recent and search feeds.
+    // Keep the existing JSON names on the WebView and database boundary.
+    #[serde(alias = "competitiveAuctionCloseDate")]
     auction_date: String,
     issue_date: String,
     #[serde(default)]
     high_yield: String,
     #[serde(default)]
     bid_to_cover_ratio: String,
-    #[serde(default)]
+    #[serde(default, alias = "indirectBiddersCompetitiveParAwarded")]
     indirect_bidder_accepted: String,
-    #[serde(default)]
+    #[serde(default, alias = "directBiddersCompetitiveParAwarded")]
     direct_bidder_accepted: String,
-    #[serde(default)]
+    #[serde(default, alias = "primaryDealersCompetitiveParAwarded")]
     primary_dealer_accepted: String,
-    #[serde(default)]
+    #[serde(default, alias = "grandTotalParAwarded")]
     total_accepted: String,
     #[serde(default)]
     offering_amount: String,
@@ -718,7 +767,7 @@ struct TreasuryAuction {
     // auctions close for competitive bidding, and results become official,
     // at this field instead — confirmed "01:00 PM" (always US Eastern) on
     // every recent 10Y/30Y auction checked against the live API.
-    #[serde(default)]
+    #[serde(default, alias = "competitiveAuctionCloseTime")]
     closing_time_competitive: String,
 }
 
@@ -843,18 +892,19 @@ async fn get_live_price(pair: Option<String>) -> Result<f64, String> {
         .get(&url)
         .header("Authorization", format!("Bearer {}", api_key))
         .header("Accept-Datetime-Format", "RFC3339")
-        .send().await.map_err(|e| format!("request: {:?}", e))?
-        .json().await.map_err(|e| format!("parse: {}", e))?;
+        .send().await.and_then(|r| r.error_for_status())
+        .map_err(|e| format!("OANDA price request: {}", e.without_url()))?
+        .json().await.map_err(|e| format!("OANDA price response: {}", e.without_url()))?;
 
     resp["candles"][0]["mid"]["c"].as_str()
         .and_then(|s| s.parse::<f64>().ok())
-        .ok_or_else(|| format!("unexpected response: {}", resp))
+        .ok_or_else(|| "OANDA price response did not contain a closing price".to_string())
 }
 
 // ─── Live candles for any timeframe (price chart) ────────────────────────────
 
 #[tauri::command]
-fn get_live_candles(pair: String, tf: String) -> Result<Vec<oanda_client::RawCandle>, String> {
+fn get_live_candles(pair: String, tf: String) -> Result<Vec<indicators::ChartCandle>, String> {
     let api_key = read_oanda_key()?;
 
     let instrument = to_oanda_instrument(&pair);
@@ -871,6 +921,7 @@ fn get_live_candles(pair: String, tf: String) -> Result<Vec<oanda_client::RawCan
     };
 
     oanda_client::fetch_raw_candles_tf(&api_key, &instrument, granularity, 1000)
+        .map(indicators::chart_candles)
 }
 
 // ─── Live candles with computed indicators for any timeframe ─────────────────
@@ -1133,6 +1184,14 @@ pub fn run() {
     ];
 
     tauri::Builder::default()
+        .plugin(
+            tauri_plugin_window_state::Builder::default()
+                .skip_initial_state("main")
+                .with_state_flags(
+                    StateFlags::SIZE | StateFlags::POSITION | StateFlags::MAXIMIZED | StateFlags::FULLSCREEN,
+                )
+                .build(),
+        )
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(
@@ -1141,6 +1200,25 @@ pub fn run() {
                 .build(),
         )
         .setup(|app| {
+            // macOS reports a fullscreen Space as both maximized and fullscreen.
+            // Restore just one presentation mode, after the main window exists.
+            if let Some(window) = app.get_webview_window("main") {
+                let path = app.path().app_config_dir()?.join(DEFAULT_FILENAME);
+                let fullscreen = std::fs::read(path).ok()
+                    .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+                    .and_then(|state| state["main"]["fullscreen"].as_bool())
+                    .unwrap_or(true);
+                let mut flags = StateFlags::SIZE | StateFlags::POSITION;
+                if !fullscreen {
+                    flags |= StateFlags::MAXIMIZED;
+                }
+                if let Err(err) = window.restore_state(flags) {
+                    eprintln!("Could not restore window geometry: {err}");
+                }
+                if fullscreen {
+                    let _ = window.set_fullscreen(true);
+                }
+            }
             let home = app.path().home_dir().ok();
             let profile = device_profile::load(home.as_deref());
             println!("[device] {} ({})", profile.device.as_str(), profile.source);
@@ -1166,13 +1244,26 @@ pub fn run() {
             // stopped watching the moment that terminal closed. Now the app owns
             // its lifecycle: start it here, restart it if it ever exits, kill it
             // on app shutdown (see the ExitRequested handler below).
+            #[cfg(target_os = "macos")]
+            notifications::setup();
             let engine_handle = app.state::<AlertEngineHandle>().0.clone();
             let engine_shutdown = app.state::<AlertEngineShutdown>().0.clone();
-            std::thread::spawn(move || run_alert_engine_supervisor(engine_handle, engine_shutdown));
+            #[cfg(all(target_os = "macos", not(debug_assertions)))]
+            let engine_dir = app.path().resource_dir()?.join("alerts");
+            #[cfg(any(not(target_os = "macos"), debug_assertions))]
+            let engine_dir = alert_engine_dir();
+            std::thread::spawn(move || run_alert_engine_supervisor(engine_dir, profile.device, engine_handle, engine_shutdown));
 
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![device_profile::get_device_profile, list_images, read_credentials_file, write_text_file, save_trade_screenshot, save_chart_screenshot, get_candles_v3, sync_oanda_candles_v3, send_test_notification, send_telegram_message, get_forex_news, get_economic_calendar, get_stored_economic_events, sync_treasury_auctions, get_stored_treasury_auctions, backfill_treasury_auctions, get_live_price, get_live_candles, get_live_candles_computed, get_synthesis, tradelocker_connect, tradelocker_disconnect, tradelocker_status, tradelocker_list_accounts, tradelocker_get_account_state, tradelocker_get_positions, tradelocker_get_orders, tradelocker_get_orders_history, tradelocker_get_instruments, tradelocker_get_instrument_details, oanda_list_accounts, oanda_get_account_summary, oanda_get_open_positions, oanda_get_open_trades, oanda_get_trades_history, oanda_get_pending_orders])
+        .invoke_handler(tauri::generate_handler![
+            #[cfg(target_os = "macos")] chart_snapshot::capture_chart_snapshot,
+            #[cfg(target_os = "macos")] notifications::open_notification_settings,
+            #[cfg(target_os = "macos")] notifications::open_alert_sound_settings,
+            alert_store::telegram_alerts_enabled, alert_store::set_telegram_alerts_enabled,
+            notifications::mac_notification_access, alert_store::activate_level_alerts,
+            alert_store::set_level_alerts_active, alert_store::save_alert_changes,
+            device_profile::get_device_profile, list_images, read_credentials_file, write_text_file, save_trade_screenshot, save_chart_screenshot, get_candles_v3, sync_oanda_candles_v3, send_test_notification, send_telegram_message, get_forex_news, get_economic_calendar, get_stored_economic_events, sync_treasury_auctions, get_stored_treasury_auctions, backfill_treasury_auctions, get_live_price, get_live_candles, get_live_candles_computed, get_synthesis, tradelocker_connect, tradelocker_disconnect, tradelocker_status, tradelocker_list_accounts, tradelocker_get_account_state, tradelocker_get_positions, tradelocker_get_orders, tradelocker_get_orders_history, tradelocker_get_instruments, tradelocker_get_instrument_details, oanda_list_accounts, oanda_get_account_summary, oanda_get_open_positions, oanda_get_open_trades, oanda_get_trades_history, oanda_get_pending_orders])
         .manage(AlertEngineHandle(std::sync::Arc::new(std::sync::Mutex::new(None))))
         .manage(AlertEngineShutdown(std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false))))
         .build(tauri::generate_context!())
@@ -1187,11 +1278,40 @@ pub fn run() {
                 }
                 if let Some(state) = app_handle.try_state::<AlertEngineHandle>() {
                     if let Ok(mut guard) = state.0.lock() {
-                        if let Some(child) = guard.as_mut() {
+                        if let Some(mut child) = guard.take() {
                             let _ = child.kill();
+                            let _ = child.wait();
                         }
                     }
                 }
             }
         });
+}
+
+#[cfg(test)]
+mod treasury_feed_tests {
+    use super::TreasuryAuction;
+    use serde_json::json;
+
+    #[test]
+    fn renamed_fields_round_trip_through_the_existing_frontend_format() {
+        let current = json!({
+            "cusip": "fixture", "securityTerm": "10-Year",
+            "competitiveAuctionCloseDate": "2026-01-08T00:00:00",
+            "competitiveAuctionCloseTime": "01:00 PM", "issueDate": "2026-01-15T00:00:00",
+            "indirectBiddersCompetitiveParAwarded": "120",
+            "directBiddersCompetitiveParAwarded": "50",
+            "primaryDealersCompetitiveParAwarded": "30", "grandTotalParAwarded": "220"
+        });
+        let record: TreasuryAuction = serde_json::from_value(current).unwrap();
+        let old = serde_json::to_value(&record).unwrap();
+        assert_eq!(old["auctionDate"], "2026-01-08T00:00:00");
+        assert_eq!(old["closingTimeCompetitive"], "01:00 PM");
+        assert_eq!(old["indirectBidderAccepted"], "120");
+        assert_eq!(old["directBidderAccepted"], "50");
+        assert_eq!(old["primaryDealerAccepted"], "30");
+        assert_eq!(old["totalAccepted"], "220");
+        let restored: TreasuryAuction = serde_json::from_value(old.clone()).unwrap();
+        assert_eq!(serde_json::to_value(restored).unwrap(), old);
+    }
 }

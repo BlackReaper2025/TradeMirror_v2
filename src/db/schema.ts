@@ -230,4 +230,6 @@ export const appSettings = sqliteTable("app_settings", {
   selectedAccountId: text("selected_account_id"),
   themeMode: text("theme_mode").default("auto"),
   lastOpenedPage: text("last_opened_page").default("dashboard"),
+  favoritePairs: text("favorite_pairs"),
+  slideshowFolder: text("slideshow_folder"),
 });

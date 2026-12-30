@@ -59,6 +59,30 @@ fn rsi_series(closes: &[f64], period: usize) -> Vec<f64> {
     result
 }
 
+/// The chart and its RSI pane must share one candle batch and timestamp axis.
+/// Keep this response light for overlays that share the chart's polling cache.
+#[derive(serde::Serialize)]
+pub struct ChartCandle {
+    #[serde(flatten)]
+    candle: RawCandle,
+    rsi14: Option<f64>,
+    rsi14_sma5: Option<f64>,
+}
+
+pub fn chart_candles(raw: Vec<RawCandle>) -> Vec<ChartCandle> {
+    let closes: Vec<_> = raw.iter().map(|c| c.close).collect();
+    let rsi = rsi_series(&closes, 14);
+    let trend = sma_series(&rsi, 5);
+    raw.into_iter().enumerate().map(|(i, candle)| ChartCandle {
+        candle,
+        // The engine backfills its seed for other studies. Only plot RSI
+        // once there are fourteen complete changes to measure.
+        rsi14: (i >= 14).then_some(rsi[i]),
+        // Five actual RSI readings, excluding the backfilled seed bars.
+        rsi14_sma5: (i >= 18).then_some(trend[i]),
+    }).collect()
+}
+
 /// ATR using Wilder smoothing. First bar TR = high - low (no prev close).
 fn atr_series(highs: &[f64], lows: &[f64], closes: &[f64], period: usize) -> Vec<f64> {
     let n = highs.len();
@@ -373,4 +397,48 @@ pub fn compute(raw: Vec<RawCandle>, symbol: &str) -> Vec<CandleV3> {
         inside_bar:          false,
         rsi_divergence:      false,
     }).collect()
+}
+
+#[cfg(test)]
+mod chart_tests {
+    use super::*;
+
+    fn candles(n: usize) -> Vec<RawCandle> {
+        (0..n).map(|i| {
+            let close = 101.0 + (i as f64 * 0.4).sin();
+            RawCandle {
+                date: "2026-12-30".into(),
+                timestamp: format!("2026-12-30T00:{i:02}:00Z"),
+                open: 101.0, high: 102.0, low: 100.0, close, volume: 500.0,
+            }
+        }).collect()
+    }
+
+    #[test]
+    fn chart_rsi_matches_the_engine_at_each_timestamp() {
+        let calculated = compute(candles(50), "TEST");
+        let chart = chart_candles(candles(50));
+        assert_eq!(chart.len(), calculated.len());
+        for (i, bar) in chart.iter().enumerate() {
+            let value = serde_json::to_value(bar).unwrap();
+            assert_eq!(value["timestamp"], calculated[i].timestamp);
+            assert_eq!(value["close"], calculated[i].close);
+            assert_eq!(bar.rsi14, (i >= 14).then_some(calculated[i].rsi14));
+            assert_eq!(value["rsi14"], serde_json::json!(bar.rsi14));
+            let expected = (i >= 18).then(|| {
+                calculated[i - 4..=i].iter().map(|row| row.rsi14).sum::<f64>() / 5.0
+            });
+            assert_eq!(bar.rsi14_sma5, expected);
+            assert_eq!(value["rsi14_sma5"], serde_json::json!(expected));
+        }
+    }
+
+    #[test]
+    fn incomplete_history_keeps_its_prices_without_plotting_a_seed() {
+        for n in [0, 1, 14] {
+            let chart = chart_candles(candles(n));
+            assert_eq!(chart.len(), n);
+            assert!(chart.iter().all(|c| c.rsi14.is_none()));
+        }
+    }
 }

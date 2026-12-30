@@ -1,4 +1,5 @@
 // ─── TradeTable — lists all trades for the selected account ──────────────────
+import { useWorkspaceScroll } from "../../lib/workspace";
 import { useState, useEffect, useCallback, memo } from "react";
 import { ArrowUpRight, ArrowDownRight, BookOpen, Pencil, Trash2 } from "lucide-react";
 import { Badge } from "../ui/Badge";
@@ -248,6 +249,7 @@ const TradeRow = memo(function TradeRow({
 });
 
 export function TradeTable({ trades, onNewTrade, onEditTrade, onDeleteTrade }: Props) {
+  const scroll = useWorkspaceScroll("trades");
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [hour12, setHour12] = useState(() => getTimeFormat() === "12h");
 
@@ -300,7 +302,7 @@ export function TradeTable({ trades, onNewTrade, onEditTrade, onDeleteTrade }: P
   }
 
   return (
-    <div className="flex-1 overflow-auto">
+    <div ref={scroll} className="flex-1 overflow-auto">
       <table className="w-full border-collapse" style={{ minWidth: 960 }}>
         <thead className="sticky top-0 z-10">
           <tr style={{ background: "linear-gradient(rgba(255,255,255,0.07), rgba(255,255,255,0.07)), var(--bg-panel)", borderBottom: "2px solid var(--border-medium)" }}>

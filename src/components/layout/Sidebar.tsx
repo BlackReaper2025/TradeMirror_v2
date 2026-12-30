@@ -508,8 +508,10 @@ export function Sidebar({ activePage, onNavigate, collapsed, onToggleCollapse }:
               {account != null ? formatBalance(account.currentBalance) : "—"}
             </div>
             <div className="flex items-center gap-1.5 mt-1.5">
-              <span className="w-1.5 h-1.5 rounded-full pulse-dot" style={{ background: "var(--accent)" }} />
-              <span className="text-[10px]" style={{ color: "var(--accent-text)" }}>Live</span>
+              {account && <span className="w-1.5 h-1.5 rounded-full pulse-dot" style={{ background: "var(--accent)" }} />}
+              <span className="text-[10px]" style={{ color: account ? "var(--accent-text)" : "var(--text-muted)" }}>
+                {account ? "Live" : "No active account"}
+              </span>
             </div>
           </div>
         )}

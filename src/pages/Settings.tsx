@@ -1,3 +1,4 @@
+import { useWorkspaceChoice } from "../lib/workspace";
 import { useState, useEffect } from "react";
 import { Plus, Check, Trash2, FolderOpen, Pencil, Archive, ArchiveRestore, Eye, EyeOff, X } from "lucide-react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
@@ -200,7 +201,7 @@ type SettingsTab = "accounts" | "app";
 
 export function Settings() {
   const { ready } = useDatabase();
-  const [settingsTab, setSettingsTab] = useState<SettingsTab>("accounts");
+  const [settingsTab, setSettingsTab] = useWorkspaceChoice<SettingsTab>("settings.tab", "accounts", ["accounts", "app"]);
 
   // ── Time format ──
   const [timeFormat, setLocalFormat] = useState<TimeFormat>(getTimeFormat);
@@ -231,6 +232,7 @@ export function Settings() {
 
   // ── All accounts + selected ──
   const [allAccounts,    setAllAccounts]    = useState<Account[]>([]);
+  const [accountsLoaded, setAccountsLoaded] = useState(false);
   const [selectedId,     setSelectedId]     = useState<string>("");
   const [account,        setAccount]        = useState<Account | null>(null);
   const [acctName,       setAcctName]       = useState("");
@@ -532,7 +534,8 @@ export function Settings() {
     const [all, archived, settings] = await Promise.all([getActiveAccounts(), getArchivedAccounts(), getSettings()]);
     setAllAccounts(all);
     setArchivedAccounts(archived);
-    const selId = settings?.selectedAccountId ?? all[0]?.id ?? "";
+    setAccountsLoaded(true);
+    const selId = all.find(a => a.id === settings?.selectedAccountId)?.id ?? all[0]?.id ?? "";
     setSelectedId(selId);
     const acc = all.find(a => a.id === selId) ?? all[0] ?? null;
     setAccount(acc);
@@ -911,6 +914,7 @@ export function Settings() {
           </CompactHeader>
 
           <div className="flex flex-col gap-1.5 flex-1 min-h-0 overflow-y-auto">
+            {!allAccounts.length && accountsLoaded && <span className="text-xs" style={{ color: "var(--text-muted)" }}>No active accounts. Select New to add one.</span>}
             {allAccounts.map(acc => {
               const isSelected = acc.id === selectedId;
               return (
@@ -935,7 +939,7 @@ export function Settings() {
                 </button>
               );
             })}
-            {allAccounts.length === 0 && (
+            {!accountsLoaded && (
               <p className="text-[12px]" style={{ color: "var(--text-muted)" }}>Loading accounts…</p>
             )}
           </div>
@@ -1377,7 +1381,9 @@ export function Settings() {
               </div>
             </div>
           ) : (
-            <p className="text-[12px]" style={{ color: "var(--text-muted)" }}>Loading account…</p>
+            <p className="text-[12px]" style={{ color: "var(--text-muted)" }}>
+              {accountsLoaded ? "Select or create an account to edit its settings." : "Loading account…"}
+            </p>
           )}
         </Panel>
         </div>
@@ -1409,7 +1415,7 @@ export function Settings() {
                   label="Slideshow Folder"
                   value={slideshowFolder}
                   onChange={setSlideshowLocal}
-                  placeholder="e.g. C:\Users\Geoff\Pictures\Inspiration"
+                  placeholder="Choose your slideshow folder"
                 />
               </div>
               <button

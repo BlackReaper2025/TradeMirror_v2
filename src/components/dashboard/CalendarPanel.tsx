@@ -1,5 +1,6 @@
 // ─── CalendarPanel — full month view, Sun–Sat ─────────────────────────────────
-import React, { useState, useMemo } from "react";
+import { useWorkspaceState } from "../../lib/workspace";
+import React, { useMemo } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { Panel } from "../ui/Panel";
 
@@ -95,8 +96,10 @@ function pnlColor(pnl: number): string {
 
 export function CalendarPanel({ calendarDays, selectedDate, onSelectDate }: Props) {
   const today = new Date();
-  const [year,  setYear]  = useState(today.getFullYear());
-  const [month, setMonth] = useState(today.getMonth());
+  const [monthIndex, setMonthIndex] = useWorkspaceState("dashboard.month", today.getFullYear() * 12 + today.getMonth(),
+    v => typeof v === "number" && Number.isInteger(v) && v >= 12 * 1000 && v < 12 * 10000 ? v : undefined);
+  const year = Math.floor(monthIndex / 12);
+  const month = monthIndex % 12;
 
   const dayMap = useMemo(() => {
     const m = new Map<string, CalendarDay>();
@@ -121,8 +124,8 @@ export function CalendarPanel({ calendarDays, selectedDate, onSelectDate }: Prop
   const todayStr   = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
   const monthLabel = new Date(year, month, 1).toLocaleDateString("en-US", { month: "long", year: "numeric" });
 
-  const prevMonth = () => month === 0  ? (setYear(y => y - 1), setMonth(11)) : setMonth(m => m - 1);
-  const nextMonth = () => month === 11 ? (setYear(y => y + 1), setMonth(0))  : setMonth(m => m + 1);
+  const prevMonth = () => setMonthIndex(m => m - 1);
+  const nextMonth = () => setMonthIndex(m => m + 1);
 
   return (
     <div style={{ position: "relative", height: "100%" }}>

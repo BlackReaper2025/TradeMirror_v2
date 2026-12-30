@@ -10,7 +10,7 @@
 import { useState, useEffect, useSyncExternalStore } from "react";
 import { getDb } from "../../db/index";
 import { tradeIdeas, executions } from "../../db/schema";
-import { getSettings, getAccount, getAccountProfile, getActiveAccounts, type Account, type AccountProfile } from "../../db/queries";
+import { getSelectedAccount, getAccountProfile, getActiveAccounts, type Account, type AccountProfile } from "../../db/queries";
 import { validateTradeIdea, checkOneActiveTradeIdea, cancelPlannedTradeIdea, checkCooldown, type TradeIdeaValidationResult, type RiskCheckInput, type ActiveTradeIdeaCheck, type CooldownCheck } from "../../lib/riskEngine";
 import { plannedTradeStore } from "../../lib/plannedTradeStore";
 import { isMacbookProfile } from "../../lib/deviceProfile";
@@ -94,10 +94,11 @@ export function TradeTabPanel({ pair }: { pair: string }) {
 
   useEffect(() => {
     (async () => {
-      const settings = await getSettings();
-      const accountId = settings?.selectedAccountId ?? "acc-1";
-      const [acc, profile, allAccounts] = await Promise.all([
-        getAccount(accountId), getAccountProfile(accountId), getActiveAccounts(),
+      const acc = await getSelectedAccount();
+      if (!acc) return;
+      const accountId = acc.id;
+      const [profile, allAccounts] = await Promise.all([
+        getAccountProfile(accountId), getActiveAccounts(),
       ]);
       setAccount(acc);
       setMaxRiskPct(profile?.maxRiskPerTradePct ?? 1.0);
@@ -292,7 +293,7 @@ export function TradeTabPanel({ pair }: { pair: string }) {
     }
   }
 
-  const canPlace = hasEntry && hasSl && hasVol && hasPv && !saving && (activeIdea?.ok ?? true) && (cooldown?.ok ?? true);
+  const canPlace = account != null && hasEntry && hasSl && hasVol && hasPv && !saving && (activeIdea?.ok ?? true) && (cooldown?.ok ?? true);
 
   const macbook = isMacbookProfile();
   const placeButton = (

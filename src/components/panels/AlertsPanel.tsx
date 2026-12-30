@@ -1,21 +1,29 @@
-import React, { useState, useRef, useEffect, useCallback } from "react";
-import { createPortal } from "react-dom";
-import { Trash2, Settings } from "lucide-react";
+import React, { useState, useRef, useEffect, useLayoutEffect, useCallback } from "react";
+import { Bell, Plus, Trash2, Settings, X } from "lucide-react";
+import { invoke } from "@tauri-apps/api/core";
+import "./AlertsPanel.css";
 import { playAlertSound, ALERT_SOUNDS } from "../../lib/alertSound";
+import { usesMacSystemAlerts } from "../../lib/deviceProfile";
 import { decimalsForPair } from "../../lib/priceFormat";
 
 export interface Alert {
   id: string;
   name: string;
   instrument: string;
-  direction: "above" | "below" | "crosses" | "rsi_macd_cross" | "rsi" | "sd_reversal";
+  direction: "above" | "below" | "crosses" | "touches" | "rsi_macd_cross" | "rsi" | "sd_reversal";
   price: number;
   active: boolean;
   status: "watching" | "triggered" | "paused" | "deleted";
   sound?: string;
+  level_key?: string;
+  level_touch_count?: number;
+  touch_approach?: string;
+  level_sequence?: number;
+  level_refresh_pending?: boolean;
   notifications: {
     in_app: boolean;
     telegram: boolean;
+    mac?: boolean;
   };
   created_at_utc: string;
   triggered_at_utc: string | null;
@@ -42,6 +50,7 @@ const DIRECTION_LABEL: Record<string, string> = {
   above: "above",
   below: "below",
   crosses: "crosses",
+  touches: "touches",
   rsi_macd_cross: "RSI×MACD",
   rsi: "RSI",
   sd_reversal: "S/D Reversal",
@@ -79,6 +88,12 @@ const inputStyle: React.CSSProperties = {
 };
 
 interface AlertsPanelProps {
+  hasActiveAlerts: boolean;
+  onCreate: (instrument: string) => void;
+  onLevelsChanged: (levels: Alert[]) => void;
+  onTest: (instrument: string) => void;
+  onClose: () => void;
+  children?: React.ReactNode;
   instrument: string;
   alerts: Alert[];
   onUpdate: (id: string, patch: Partial<Alert>) => void;
@@ -87,58 +102,54 @@ interface AlertsPanelProps {
   onDelete: (id: string) => void;
 }
 
-// ─── Portal popup ─────────────────────────────────────────────────────────────
-
-interface SettingsPopupProps {
+// Keep both menus in the modal's interactive layer, outside the scrolling rows.
+interface PopupProps {
   alert: Alert;
-  anchorRef: React.RefObject<HTMLButtonElement | null>;
-  onUpdate: (id: string, patch: Partial<Alert>) => void;
+  anchor: HTMLButtonElement;
+  onUpdate: AlertsPanelProps["onUpdate"];
   onClose: () => void;
 }
 
-function SettingsPopup({ alert, anchorRef, onUpdate, onClose }: SettingsPopupProps) {
-  const popupRef = useRef<HTMLDivElement>(null);
-  const [pos, setPos] = useState({ top: 0, right: 0 });
+function AlertMenu({ anchor, onClose, align, children }: Pick<PopupProps, "anchor" | "onClose"> & {
+  align: "left" | "right"; children: React.ReactNode;
+}) {
+  const menu = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const popup = menu.current;
+    if (!popup) return;
+    const position = () => {
+      const r = anchor.getBoundingClientRect();
+      const { width, height } = popup.getBoundingClientRect();
+      const left = align === "left" ? r.left : r.right - width;
+      const top = r.bottom + height + 12 <= innerHeight ? r.bottom + 4 : r.top - height - 4;
+      popup.style.left = Math.max(8, Math.min(left, innerWidth - width - 8)) + "px";
+      popup.style.top = Math.max(8, top) + "px";
+    };
+    const outside = (e: MouseEvent) => {
+      if (!popup.contains(e.target as Node) && !anchor.contains(e.target as Node)) onClose();
+    };
+    position();
+    const observer = new ResizeObserver(position);
+    observer.observe(popup);
+    window.addEventListener("resize", position);
+    document.addEventListener("mousedown", outside);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", position);
+      document.removeEventListener("mousedown", outside);
+    };
+  }, [align, anchor, onClose]);
 
-  // Position popup below-right of the anchor button
-  useEffect(() => {
-    if (anchorRef.current) {
-      const r = anchorRef.current.getBoundingClientRect();
-      setPos({ top: r.bottom + 5, right: window.innerWidth - r.right });
-    }
-  }, []);
+  return <div ref={menu} className="tm-alert-menu" data-align={align}>{children}</div>;
+}
 
-  // Close on outside click
-  useEffect(() => {
-    function handleClick(e: MouseEvent) {
-      if (
-        popupRef.current && !popupRef.current.contains(e.target as Node) &&
-        anchorRef.current && !anchorRef.current.contains(e.target as Node)
-      ) {
-        onClose();
-      }
-    }
-    document.addEventListener("mousedown", handleClick);
-    return () => document.removeEventListener("mousedown", handleClick);
-  }, [onClose]);
-
-  return createPortal(
-    <div
-      ref={popupRef}
-      style={{
-        position: "fixed",
-        top: pos.top,
-        right: pos.right,
-        zIndex: 99999,
-        background: "#14142a",
-        border: "1px solid rgba(167,139,250,0.30)",
-        borderRadius: 10,
-        padding: "10px 12px",
-        boxShadow: "0 8px 32px rgba(0,0,0,0.70)",
-        display: "flex", flexDirection: "column", gap: 8,
-        minWidth: 164,
-      }}
-    >
+function SettingsPopup({ alert, anchor, onUpdate, onClose, enableMac, telegramEnabled }: PopupProps & {
+  telegramEnabled: boolean;
+  enableMac?: () => void;
+}) {
+  const nativeAlertsOnly = usesMacSystemAlerts();
+  return (
+    <AlertMenu anchor={anchor} onClose={onClose} align="right">
       {/* RSI/MACD Cross config */}
       {alert.direction === "rsi_macd_cross" && alert.rsiMacdConfig && (
         <>
@@ -331,35 +342,25 @@ function SettingsPopup({ alert, anchorRef, onUpdate, onClose }: SettingsPopupPro
         Notifications
       </span>
 
-      <button
-        onClick={() => onUpdate(alert.id, { notifications: { ...alert.notifications, in_app: !alert.notifications.in_app } })}
-        style={{
-          display: "flex", alignItems: "center", justifyContent: "space-between",
-          fontSize: 10, padding: "5px 8px", borderRadius: 6, fontWeight: 600,
-          background: alert.notifications.in_app ? "rgba(255,255,255,0.12)" : "rgba(255,255,255,0.04)",
-          border: `1px solid ${alert.notifications.in_app ? "rgba(255,255,255,0.28)" : "var(--border-subtle)"}`,
-          color: alert.notifications.in_app ? "rgba(255,255,255,0.85)" : "var(--text-muted)",
-          cursor: "pointer", width: "100%",
-        }}
-      >
-        <span>In-app</span>
-        <span style={{ fontSize: 9, opacity: 0.7 }}>{alert.notifications.in_app ? "ON" : "OFF"}</span>
-      </button>
-
-      <button
-        onClick={() => onUpdate(alert.id, { notifications: { ...alert.notifications, telegram: !alert.notifications.telegram } })}
-        style={{
-          display: "flex", alignItems: "center", justifyContent: "space-between",
-          fontSize: 10, padding: "5px 8px", borderRadius: 6, fontWeight: 600,
-          background: alert.notifications.telegram ? "rgba(255,255,255,0.12)" : "rgba(255,255,255,0.04)",
-          border: `1px solid ${alert.notifications.telegram ? "rgba(255,255,255,0.28)" : "var(--border-subtle)"}`,
-          color: alert.notifications.telegram ? "rgba(255,255,255,0.85)" : "var(--text-muted)",
-          cursor: "pointer", width: "100%",
-        }}
-      >
-        <span>Telegram</span>
-        <span style={{ fontSize: 9, opacity: 0.7 }}>{alert.notifications.telegram ? "ON" : "OFF"}</span>
-      </button>
+      {(["in_app", "telegram", "mac"] as const).map(key => {
+        if (key === "in_app" && nativeAlertsOnly) return null;
+        if (key === "mac" && !enableMac) return null;
+        // Older alerts only have an in_app preference. Mirror the companion
+        // until the user explicitly chooses a Mac setting.
+        const enabled = key === "mac" && nativeAlertsOnly
+          ? alert.notifications.mac ?? alert.notifications.in_app
+          : !!alert.notifications[key];
+        return (
+          <button key={key} className="tm-alert-route" type="button" aria-pressed={enabled}
+            onClick={() => {
+              if (key === "mac" && !enabled) enableMac?.();
+              onUpdate(alert.id, { notifications: { ...alert.notifications, [key]: !enabled } });
+            }}>
+            <span>{{ in_app: "In-app", telegram: "Telegram", mac: "Mac" }[key]}</span>
+            <span>{!enabled ? "OFF" : key === "telegram" && !telegramEnabled ? "ON · PAUSED" : "ON"}</span>
+          </button>
+        );
+      })}
 
       {/* Divider */}
       <div style={{ height: 1, background: "rgba(255,255,255,0.07)", margin: "0 -2px" }} />
@@ -392,61 +393,14 @@ function SettingsPopup({ alert, anchorRef, onUpdate, onClose }: SettingsPopupPro
           );
         })}
       </div>
-    </div>,
-    document.body,
+    </AlertMenu>
   );
 }
 
-// ─── Direction popup ──────────────────────────────────────────────────────────
-
-interface DirectionPopupProps {
-  alert: Alert;
-  anchorRef: React.RefObject<HTMLDivElement | null>;
-  onUpdate: (id: string, patch: Partial<Alert>) => void;
-  onClose: () => void;
-}
-
-function DirectionPopup({ alert, anchorRef, onUpdate, onClose }: DirectionPopupProps) {
-  const popupRef = useRef<HTMLDivElement>(null);
-  const [pos, setPos] = useState({ top: 0, left: 0 });
-
-  useEffect(() => {
-    if (anchorRef.current) {
-      const r = anchorRef.current.getBoundingClientRect();
-      setPos({ top: r.bottom + 4, left: r.left });
-    }
-  }, []);
-
-  useEffect(() => {
-    function handleClick(e: MouseEvent) {
-      if (
-        popupRef.current && !popupRef.current.contains(e.target as Node) &&
-        anchorRef.current && !anchorRef.current.contains(e.target as Node)
-      ) {
-        onClose();
-      }
-    }
-    document.addEventListener("mousedown", handleClick);
-    return () => document.removeEventListener("mousedown", handleClick);
-  }, [onClose]);
-
-  return createPortal(
-    <div
-      ref={popupRef}
-      style={{
-        position: "fixed",
-        top: pos.top,
-        left: pos.left,
-        zIndex: 99999,
-        background: "#14142a",
-        border: "1px solid rgba(167,139,250,0.30)",
-        borderRadius: 8,
-        padding: "5px 8px",
-        boxShadow: "0 8px 32px rgba(0,0,0,0.70)",
-        display: "flex", flexDirection: "column", gap: 4,
-      }}
-    >
-      {(["above", "below", "crosses", "rsi_macd_cross", "rsi", "sd_reversal"] as const).map(dir => (
+function DirectionPopup({ alert, anchor, onUpdate, onClose }: PopupProps) {
+  return (
+    <AlertMenu anchor={anchor} onClose={onClose} align="left">
+      {(["above", "below", "crosses", "touches", "rsi_macd_cross", "rsi", "sd_reversal"] as const).map(dir => (
         <label key={dir} style={{ display: "flex", alignItems: "center", gap: 6, cursor: "pointer", padding: "2px 0" }}>
           <input
             type="radio"
@@ -481,20 +435,116 @@ function DirectionPopup({ alert, anchorRef, onUpdate, onClose }: DirectionPopupP
           </span>
         </label>
       ))}
-    </div>,
-    document.body,
+    </AlertMenu>
   );
+}
+
+type MacAccess = "unsupported" | "unavailable" | "prompt" | "allowed" | "denied";
+
+function useMacNotifications() {
+  const [access, setAccess] = useState<MacAccess>();
+  const [requesting, setRequesting] = useState(false);
+  const pending = useRef(false);
+  const refresh = useCallback(async (request = false) => {
+    if (pending.current) return;
+    if (request) {
+      pending.current = true;
+      setRequesting(true);
+    }
+    try {
+      const status = await invoke<MacAccess>("mac_notification_access", { request });
+      if (request || !pending.current) setAccess(status);
+    } catch {
+      setAccess("unavailable");
+    } finally {
+      if (request) {
+        pending.current = false;
+        setRequesting(false);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    const check = () => { void refresh(); };
+    check();
+    window.addEventListener("focus", check);
+    return () => window.removeEventListener("focus", check);
+  }, [refresh]);
+
+  const enable = () => {
+    if (!access || access === "prompt" || access === "unavailable") void refresh(true);
+  };
+  return { access, requesting, enable };
 }
 
 // ─── Main panel ───────────────────────────────────────────────────────────────
 
-export function AlertsPanel({ instrument, alerts, onUpdate, onSave, dirtyAlertIds, onDelete }: AlertsPanelProps) {
+export function AlertsPanel({ instrument, hasActiveAlerts, alerts, onUpdate, onSave, dirtyAlertIds, onDelete,
+  onCreate, onLevelsChanged, onTest, onClose, children }: AlertsPanelProps) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const pair = instrument.replace("_", "/");
+  useLayoutEffect(() => {
+    dialog.current?.showModal();
+    dialog.current?.querySelector("h2")?.focus();
+  }, []);
   const visible = alerts.filter(a => a.instrument === instrument && a.status !== "deleted");
-  const [openSettings, setOpenSettings] = useState<string | null>(null);
-  const [openDir, setOpenDir] = useState<string | null>(null);
+  const [menu, setMenu] = useState<{ id: string; kind: "direction" | "settings"; anchor: HTMLButtonElement } | null>(null);
+  const menuAlert = menu && visible.find(alert => alert.id === menu.id);
+  const closeMenu = useCallback(() => setMenu(null), []);
   const [draftPrices, setDraftPrices] = useState<Record<string, string>>({});
-  const dirAnchorRefs = useRef<Record<string, React.RefObject<HTMLDivElement | null>>>({});
-  const settingsBtnAnchorRefs = useRef<Record<string, React.RefObject<HTMLButtonElement | null>>>({});
+
+  const mac = useMacNotifications();
+  const showMac = !!mac.access && mac.access !== "unsupported";
+  const [activating, setActivating] = useState(false);
+  const [levelError, setLevelError] = useState("");
+  const [settingsError, setSettingsError] = useState("");
+  const [telegramEnabled, setTelegramEnabled] = useState(false);
+  const [telegramBusy, setTelegramBusy] = useState(true);
+  const [telegramError, setTelegramError] = useState("");
+  useEffect(() => {
+    let current = true;
+    invoke<boolean>("telegram_alerts_enabled")
+      .then(enabled => { if (current) setTelegramEnabled(enabled); })
+      .catch(error => { if (current) setTelegramError(String(error)); })
+      .finally(() => { if (current) setTelegramBusy(false); });
+    return () => { current = false; };
+  }, []);
+
+  async function toggleTelegram() {
+    const enabled = !telegramEnabled;
+    setTelegramBusy(true);
+    try {
+      await invoke("set_telegram_alerts_enabled", { enabled });
+      setTelegramEnabled(enabled);
+      setTelegramError("");
+    } catch (error) {
+      setTelegramError(String(error));
+    } finally {
+      setTelegramBusy(false);
+    }
+  }
+
+  const presets = visible.filter(a => a.level_key && a.direction === "touches" &&
+    (a.status === "watching" || a.status === "paused"));
+  const haveAll = new Set(presets.map(a => a.level_key)).size === 4;
+  const allWatching = haveAll && presets.every(a => a.active && a.status === "watching");
+  const refreshing = presets.some(a => a.active && a.level_refresh_pending);
+
+  async function changeLevels(enabled: boolean, id: string | null = null) {
+    setActivating(true);
+    setLevelError("");
+    try {
+      const levels = enabled && !id && !haveAll
+        ? await invoke<Alert[]>("activate_level_alerts", { instrument })
+        : await invoke<Alert[]>("set_level_alerts_active", { instrument, id, enabled });
+      onLevelsChanged(levels);
+      if (enabled && levels.some(a => a.notifications.mac)) mac.enable();
+    } catch (error) {
+      setLevelError(String(error));
+    } finally {
+      setActivating(false);
+    }
+  }
 
   function commitPrice(id: string, raw: string) {
     const val = parseFloat(raw);
@@ -502,28 +552,88 @@ export function AlertsPanel({ instrument, alerts, onUpdate, onSave, dirtyAlertId
     setDraftPrices(d => { const n = { ...d }; delete n[id]; return n; });
   }
 
-  const close = useCallback(() => setOpenSettings(null), []);
-
   return (
-    <div style={{ display: "flex", flexDirection: "column", height: "100%", padding: "8px", gap: 4 }}>
-      <div style={{ flex: 1, minHeight: 0, overflowY: "auto", display: "flex", flexDirection: "column", gap: 4 }}>
-        {visible.length === 0 && (
-          <div style={{ fontSize: 11, color: "var(--text-muted)", textAlign: "center", padding: "8px 0" }}>
-            No alerts for {instrument}
+    <dialog className="tm-alerts-dialog" data-active={hasActiveAlerts} ref={dialog} aria-label={`Alerts for ${pair}`}
+      onClose={onClose}
+      onClick={e => { if (e.target === e.currentTarget) e.currentTarget.close(); }}
+      onKeyDown={e => {
+        e.stopPropagation();
+        if (e.key !== "Escape") return;
+        e.preventDefault();
+        if (menu) {
+          menu.anchor.focus();
+          closeMenu();
+        } else e.currentTarget.close();
+      }}>
+      <header>
+        <Bell size={16} aria-hidden />
+        <h2 tabIndex={-1}>Alerts</h2>
+        <span>{pair}</span>
+        <button type="button" disabled={telegramBusy} onClick={() => onTest(instrument)}>Test</button>
+        <button type="button" className="tm-telegram-switch" role="switch"
+          aria-label="Telegram for all alerts and tests" aria-checked={telegramEnabled}
+          title="Telegram for all instruments and Test. Individual alert choices are preserved."
+          disabled={telegramBusy} onClick={toggleTelegram}>
+          <i aria-hidden /> Telegram {telegramBusy ? "…" : telegramEnabled ? "On" : "Off"}
+        </button>
+        <button type="button" className="tm-alert-add" onClick={() => onCreate(instrument)}>
+          <Plus size={13} aria-hidden /> Add Alert
+        </button>
+        <button type="button" aria-label="Close alerts" onClick={() => dialog.current?.close()}>
+          <X size={15} aria-hidden />
+        </button>
+      </header>
+      <section className="tm-alert-levels" aria-label="Price level alerts">
+        <div className="tm-alert-level-row">
+          <div>
+            <strong>Price touches</strong>
+            <div>Yesterday High · Yesterday Low · Last Week High · Last Week Low</div>
           </div>
-        )}
+          <button type="button" className="tm-alert-activate" disabled={activating} onClick={() => changeLevels(!allWatching)}>
+            <Bell size={13} aria-hidden />{activating ? "Updating…" : allWatching ? "Turn all off" : "Activate all four"}
+          </button>
+        </div>
+        <div className="tm-alert-level-row">
+          <span>Every new touch · Resets at 6 PM ET</span>
+          {showMac && (
+            <span className="tm-mac-notifications">
+              {mac.access === "prompt" ? (
+                <button type="button" disabled={mac.requesting} onClick={mac.enable}>
+                  {mac.requesting ? "Waiting for permission…" : "Enable Mac notifications"}
+                </button>
+              ) : (
+                <>
+                  <span>{mac.access === "allowed" ? "Mac notifications on" :
+                    mac.access === "denied" ? "Mac notifications off" : "Mac notifications unavailable"}</span>
+                  <button type="button" onClick={() => {
+                    setSettingsError("");
+                    invoke("open_notification_settings").catch(() =>
+                      setSettingsError("Open System Settings → Notifications → TradeMirror."));
+                  }}>Notification Settings</button>
+                </>
+              )}
+              <button type="button" aria-haspopup="dialog" onClick={() => {
+                setSettingsError("");
+                invoke("open_alert_sound_settings").catch(() =>
+                  setSettingsError("Couldn’t open Mac alert sounds. Try reopening TradeMirror."));
+              }}>Mac Sound…</button>
+            </span>
+          )}
+        </div>
+        {telegramError && <span role="alert">{telegramError}</span>}
+        {settingsError && <span role="alert">{settingsError}</span>}
+        {levelError ? <span role="alert">{levelError}</span> :
+          refreshing ? <span role="alert">Waiting for updated levels. Retrying automatically.</span> :
+          allWatching && <span role="status">All four levels are being watched for {pair}.</span>}
+      </section>
+      <div className="tm-alert-list" onScroll={closeMenu}>
+        {visible.length === 0 && <p>No alerts for {pair}</p>}
         {visible.map((alert, i) => {
-          const isOpen = openSettings === alert.id;
-          const isDirOpen = openDir === alert.id;
+          const isOpen = menu?.id === alert.id && menu.kind === "settings";
+          const isDirOpen = menu?.id === alert.id && menu.kind === "direction";
           const dirty = dirtyAlertIds.has(alert.id);
-          if (!dirAnchorRefs.current[alert.id]) {
-            dirAnchorRefs.current[alert.id] = { current: null } as React.RefObject<HTMLDivElement | null>;
-          }
-          const dirAnchorRef = dirAnchorRefs.current[alert.id];
-          if (!settingsBtnAnchorRefs.current[alert.id]) {
-            settingsBtnAnchorRefs.current[alert.id] = { current: null } as React.RefObject<HTMLButtonElement | null>;
-          }
-          const btnRef = settingsBtnAnchorRefs.current[alert.id];
+          const preset = presets.includes(alert);
+          const touches = alert.level_touch_count ?? 0;
 
           return (
             <div
@@ -548,30 +658,20 @@ export function AlertsPanel({ instrument, alerts, onUpdate, onSave, dirtyAlertId
               />
 
               {/* Direction */}
-              <div
-                ref={el => { dirAnchorRef.current = el; }}
-                onClick={() => setOpenDir(isDirOpen ? null : alert.id)}
+              <button type="button" aria-expanded={isDirOpen} disabled={preset}
+                title={preset ? "Automatic high/low level" : undefined}
+                onClick={e => setMenu(isDirOpen ? null : { id: alert.id, kind: "direction", anchor: e.currentTarget })}
                 style={{
                   fontSize: 10, fontWeight: 600, padding: "3px 8px", borderRadius: 6,
                   background: isDirOpen ? "rgba(167,139,250,0.22)" : "rgba(167,139,250,0.10)",
                   border: `1px solid ${isDirOpen ? "rgba(167,139,250,0.55)" : "rgba(167,139,250,0.30)"}`,
                   color: isDirOpen ? "#c4b5fd" : "#a78bfa",
-                  cursor: "pointer", flexShrink: 0, userSelect: "none",
+                  cursor: preset ? "default" : "pointer", flexShrink: 0, userSelect: "none",
                   display: "flex", alignItems: "center",
                 }}
               >
                 {DIRECTION_LABEL[alert.direction] ?? alert.direction}
-              </div>
-
-              {/* Direction portal */}
-              {isDirOpen && (
-                <DirectionPopup
-                  alert={alert}
-                  anchorRef={dirAnchorRef}
-                  onUpdate={onUpdate}
-                  onClose={() => setOpenDir(null)}
-                />
-              )}
+              </button>
 
               {/* Price (price alerts only) */}
               {alert.direction === "rsi_macd_cross" ? (
@@ -591,22 +691,26 @@ export function AlertsPanel({ instrument, alerts, onUpdate, onSave, dirtyAlertId
               ) : (
                 <input
                   type="text"
-                  inputMode="decimal"
-                  value={draftPrices[alert.id] ?? alert.price.toFixed(decimalsForPair(alert.instrument.replace("_", "/"), alert.price))}
+                  inputMode="decimal" readOnly={preset}
+                  title={preset ? "Level price updates daily at 6 PM New York time" : undefined}
+                  value={draftPrices[alert.id] ?? (alert.direction === "touches" ? String(alert.price) :
+                    alert.price.toFixed(decimalsForPair(alert.instrument.replace("_", "/"), alert.price)))}
                   onChange={e => setDraftPrices(d => ({ ...d, [alert.id]: e.target.value }))}
-                  onBlur={e => commitPrice(alert.id, e.target.value)}
-                  onKeyDown={e => { if (e.key === "Enter") { commitPrice(alert.id, (e.target as HTMLInputElement).value); (e.target as HTMLInputElement).blur(); } }}
+                  onBlur={e => { if (!preset) commitPrice(alert.id, e.target.value); }}
+                  onKeyDown={e => { if (!preset && e.key === "Enter") { commitPrice(alert.id, (e.target as HTMLInputElement).value); (e.target as HTMLInputElement).blur(); } }}
                   style={{ ...inputStyle, width: 76 }}
                 />
               )}
 
               <span style={{ flex: 1 }} />
+              {preset && (
+                <span className="tm-touch-count">{touches} {touches === 1 ? "touch" : "touches"}</span>
+              )}
 
               {/* Settings button */}
               <button
-                ref={el => { btnRef.current = el; }}
-                onClick={() => setOpenSettings(isOpen ? null : alert.id)}
-                title="Alert settings"
+                onClick={e => setMenu(isOpen ? null : { id: alert.id, kind: "settings", anchor: e.currentTarget })}
+                title="Alert settings" aria-expanded={isOpen}
                 style={{
                   padding: "3px 6px", borderRadius: 6, flexShrink: 0,
                   background: isOpen ? "rgba(167,139,250,0.22)" : "rgba(167,139,250,0.10)",
@@ -618,19 +722,9 @@ export function AlertsPanel({ instrument, alerts, onUpdate, onSave, dirtyAlertId
                 <Settings size={11} />
               </button>
 
-              {/* Portal popup */}
-              {isOpen && (
-                <SettingsPopup
-                  alert={alert}
-                  anchorRef={btnRef}
-                  onUpdate={onUpdate}
-                  onClose={close}
-                />
-              )}
-
               {/* Delete */}
               <button
-                onClick={() => onDelete(alert.id)}
+                aria-label="Delete alert" onClick={() => onDelete(alert.id)}
                 style={{
                   padding: "3px 6px", borderRadius: 6,
                   background: "rgba(248,113,113,0.08)", border: "1px solid rgba(248,113,113,0.20)",
@@ -662,7 +756,13 @@ export function AlertsPanel({ instrument, alerts, onUpdate, onSave, dirtyAlertId
               </button>
 
               {/* Status */}
-              <span
+              {preset ? (
+                <button type="button" className="tm-alert-route tm-level-switch" role="switch"
+                  aria-label={alert.level_key + " alerts"} aria-checked={alert.active}
+                  disabled={activating} onClick={() => changeLevels(!alert.active, alert.id)}>
+                  {alert.active ? "On" : "Off"}
+                </button>
+              ) : <span
                 title={
                   alert.direction === "sd_reversal" && alert.sd_reversal_closed_at_utc
                     ? `Reversal candle closed ${new Date(alert.sd_reversal_closed_at_utc).toLocaleString("en-US", { timeZone: "America/New_York", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })} ET`
@@ -671,11 +771,17 @@ export function AlertsPanel({ instrument, alerts, onUpdate, onSave, dirtyAlertId
                 style={{ fontSize: 10, fontWeight: 600, color: STATUS_COLORS[alert.status], flexShrink: 0, minWidth: 52, textAlign: "center" }}
               >
                 {alert.status}
-              </span>
+              </span>}
             </div>
           );
         })}
       </div>
-    </div>
+      {menu && menuAlert && (menu.kind === "direction"
+        ? <DirectionPopup alert={menuAlert} anchor={menu.anchor} onUpdate={onUpdate} onClose={closeMenu} />
+        : <SettingsPopup alert={menuAlert} anchor={menu.anchor} onUpdate={onUpdate} onClose={closeMenu}
+            telegramEnabled={telegramEnabled} enableMac={showMac ? mac.enable : undefined} />
+      )}
+      {children}
+    </dialog>
   );
 }

@@ -38,6 +38,11 @@ export function isMacbookProfile(): boolean {
   return document.documentElement.dataset.device === "MACBOOK";
 }
 
+// A Windows layout override alone cannot provide macOS notifications.
+export function usesMacSystemAlerts(): boolean {
+  return isTauri() && isMacbookProfile() && browserDevice(navigator.platform) === "MACBOOK";
+}
+
 /** Keep fixed, portaled chart menus within the current viewport. On DESKTOP
  * return the original coordinates unchanged. CSS clamps remain responsive
  * while an open menu survives a window resize. */

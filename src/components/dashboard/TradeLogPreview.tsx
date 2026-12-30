@@ -5,8 +5,7 @@ import { Badge } from "../ui/Badge";
 import { TradeForm, type TradeFormValues } from "../tradelog/TradeForm";
 import {
   deleteTradeById,
-  getSettings,
-  getAccount,
+  getSelectedAccount,
   getJournalByTradeId,
   type Trade,
   type Account,
@@ -32,12 +31,13 @@ function fmtDate(date: string): string {
 }
 
 interface Props {
+  hasAccount: boolean;
   trades:       Trade[];
   selectedDate: string | null;
   onTradeChanged?: (opts?: { isNewTrade?: boolean; jumpToDay?: string }) => void;
 }
 
-export function TradeLogPreview({ trades, selectedDate, onTradeChanged }: Props) {
+export function TradeLogPreview({ hasAccount, trades, selectedDate, onTradeChanged }: Props) {
   const { ready } = useDatabase();
   const [showForm,      setShowForm]      = useState(false);
   const [editTrade,     setEditTrade]     = useState<TradeWithJournal | null>(null);
@@ -54,8 +54,7 @@ export function TradeLogPreview({ trades, selectedDate, onTradeChanged }: Props)
   const loadAccount = useCallback(async () => {
     if (!ready) return null;
     try {
-      const settings = await getSettings();
-      const acc = await getAccount(settings?.selectedAccountId ?? "acc-1");
+      const acc = await getSelectedAccount();
       setAccount(acc);
       return acc;
     } catch { return null; }
@@ -129,12 +128,13 @@ export function TradeLogPreview({ trades, selectedDate, onTradeChanged }: Props)
               </span>
             )}
             <button
+              disabled={!hasAccount}
               onClick={handleAddClick}
               className="flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium transition-colors"
               style={{ color: "var(--text-secondary)", background: "rgba(255,255,255,0.08)", border: "1px solid rgba(255,255,255,0.12)" }}
               onMouseEnter={e => { (e.currentTarget as HTMLElement).style.background = "rgba(255,255,255,0.15)"; (e.currentTarget as HTMLElement).style.color = "var(--text-primary)"; }}
               onMouseLeave={e => { (e.currentTarget as HTMLElement).style.background = "rgba(255,255,255,0.08)"; (e.currentTarget as HTMLElement).style.color = "var(--text-secondary)"; }}
-              title="Add trade"
+              title={hasAccount ? "Add trade" : "Add an account in Settings first"}
             >
               <Plus size={11} /> Add Trade
             </button>

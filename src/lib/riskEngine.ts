@@ -173,10 +173,10 @@ export interface AccountRiskResult {
  */
 export async function checkAccountRisk(input: RiskCheckInput): Promise<AccountRiskResult> {
   const account = await getAccount(input.accountId);
-  if (!account) {
+  if (!account || !account.isActive || account.isArchived) {
     return {
-      accountId: input.accountId, accountName: "(unknown account)", approved: false,
-      reasons: ["Account not found"], proposedRiskDollars: input.proposedRiskDollars,
+      accountId: input.accountId, accountName: account?.name ?? "(unknown account)", approved: false,
+      reasons: [account ? "Account is inactive or archived" : "Account not found"], proposedRiskDollars: input.proposedRiskDollars,
       maxRiskDollars: 0, limitingFactor: null, maxRiskPctDollars: 0,
       dailyDrawdownRemaining: null, staticDrawdownRemaining: null,
     };
@@ -215,7 +215,9 @@ export async function checkAccountRisk(input: RiskCheckInput): Promise<AccountRi
   const maxRiskDollars = Math.max(0, binding.value);
 
   const reasons: string[] = [];
-  if (input.proposedRiskDollars > maxRiskDollars) {
+  if (!Number.isFinite(input.proposedRiskDollars) || input.proposedRiskDollars < 0) {
+    reasons.push("Proposed risk must be a finite, non-negative amount.");
+  } else if (input.proposedRiskDollars > maxRiskDollars) {
     reasons.push(
       `Proposed risk $${input.proposedRiskDollars.toFixed(2)} exceeds the ${describeLimitingFactor(binding.factor)} limit of $${maxRiskDollars.toFixed(2)}.`
     );
@@ -273,6 +275,6 @@ export async function validateTradeIdea(input: TradeIdeaValidationInput): Promis
   const stopLossOk = input.stopPrice != null && Number.isFinite(input.stopPrice);
   const perAccount = await Promise.all(input.accounts.map(checkAccountRisk));
 
-  const approved = oneActiveTradeIdea.ok && cooldown.ok && stopLossOk && perAccount.every((r) => r.approved);
+  const approved = oneActiveTradeIdea.ok && cooldown.ok && stopLossOk && perAccount.length > 0 && perAccount.every((r) => r.approved);
   return { approved, oneActiveTradeIdea, cooldown, stopLossOk, perAccount };
 }

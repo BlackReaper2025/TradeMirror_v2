@@ -94,3 +94,195 @@ Geoff ran the corrected interactive archive verification and reported Everything
 - Implemented native device resolution and read-only IPC, optional local `~/.trademirror/device.json` override, startup profile logs and pre-render frontend selection. Added scoped responsive layout tokens, media/container queries, Dashboard track sizing, scrollable sidebar/panels, reflowed Analytics toolbars, bounded chart menus, chart/side-panel sizing, and persistent Trade planning footer on MACBOOK with its exact existing guard/handler. DESKTOP retains its original sizing and action placement; no indicator, broker, risk, database or journal business logic changed. No machine override or runtime settings were written.
 - Four isolated Rust device tests passed (including reading an override from a temporary home), TypeScript passed, production Vite build passed (large chunk warning), and `node tools/device_layout/check.mjs` passed for both profiles after correcting the fixture harness. Actual React UI exercised with in-memory synthetic SQLite, mocked native commands, no real broker/alert calls: DESKTOP 1920×1080 retained baseline geometry; MACBOOK 1710×1107, 1440×900 and 1200×700 tested Dashboard/Analytics resizing, single/quad toolbar, indicator menu bounds, planning-footer visibility during panel scrolling, mock fullscreen and Trade Log/Settings navigation. No native app, migration against user DB, real alert, sync, trade/order action or physical MacBook test performed.
 - Updated AGENTS.md, decision D-021, status, roadmap and [DEVICE_LAYOUT.md](DEVICE_LAYOUT.md). Working tree remains uncommitted; no stage/commit/push/reset. Next: review the diff with Geoff and obtain explicit authorization for checkpoint/transfer and native acceptance testing on both machines, after satisfying existing Mac restoration and integration safety gates. Do not mistake isolated browser tests for native WebView or live integration verification.
+
+## 2026-12-30 • MacBook source and data integration
+
+- Verified the encrypted PC handoff, reconstructed a consistent SQLite snapshot with its WAL, checked image linkage and kept original databases and private files outside Git. The user chose the original Mac account records and current balances, with no PC accounts or trades. Preserve inactive status. The merged copy adds missing market history and calendar records while keeping Mac values for overlapping keys. A previously triggered alert stays triggered and exact log duplicates are retained only once.
+- Integrated the desktop checkpoint in a private workspace before applying it to a local integration branch. Preserved the Mac updater, scoped chart data and painting, JPY precision, cache fallback and persistent preferences. Added native Keychain support, the Mac companion runtime and duplicate-process guard. Prevented automatic trading sample data and addressed inactive-account startup. Release checking required disabling stripping for the host SQLx macro crate.
+- With Geoff’s explicit approval, applied the verified data merge in place after a fresh backup and successful rollback rehearsal. Preserved the 500 valid EUR/USD daily rows. Imported the migration record from the verified copy without running the purge on live data. The same database file passed full data comparison, integrity and foreign-key checks after reopening. The alert files keep the shared triggered state. Restricted private data and configuration access to the owner and rechecked credential hashes.
+- All 29 tests passed across Node, Rust, the Mac updater and offline companion. TypeScript/Vite, release checks, isolated desktop and MacBook layouts, and the updater’s check-only build passed, including bundled alert script verification. Vite reported large chunks. No real broker sync, notification, trade, native launch, installation, commit, push or Mac hook trust changes. Local integration remains uncommitted on `macbook/integration-2026-12-30`. Keep the previous build closed. Next verify integration access and prepare native testing with notification safety in mind. Use the project updater for deployment.
+
+## 2026-12-30 • MacBook credential and functional validation
+
+- Reverified all Finder transfers, private file access, credential hashes, Mac settings, backups and the approved merged data. Used provider reads for OANDA accounts and quotes, Google Sheets, Telegram bot and chat metadata, calendar and Treasury feeds. No messages, broker writes, live sync, orders, installation, native launches, commits or pushes. TradeLocker had no Mac login and used fixtures only.
+- Removed broker response bodies, login details and account paths from error handling, and moved the Google API key from the URL to a request header. Added support for TreasuryDirect’s renamed fields without changing the existing frontend representation.
+- Isolated tests uncovered position number collisions across accounts, failure recovery that could remove unrelated records, incorrect closures on failed history reads, and a planning lock that persisted after all executions closed. Scoped new IDs by broker and account, retained legacy split-fill lookup, limited cleanup to owned inserts, deferred reconciliation after history errors, and closed settled ideas. Planning validation also rejects inactive accounts, empty account lists and invalid risk amounts.
+- All 51 project tests passed across Node (32), Rust (5), updater (7) and the offline companion (7). Four additional Rust checks exercised read-only accounts, candles and indicators, the live calendar, and TreasuryDirect responses on disposable storage. Both layout profiles passed. Simulated Mac interactions verified trade details, journal, chart capture and attachment, timeframe selection and persisted drawings. The project updater passed in check-only mode, including companion packaging. Vite’s large-chunk warning remains.
+- The current local branch remains uncommitted. Before Phase 9, keep the old installed build closed. Coordinate first startup because normal monitoring may deliver alerts. Native WebView, filesystem screenshot saving, Keychain authentication and notification delivery remain unverified. Use only the documented Mac updater.
+
+## 2026-12-30 • MacBook installation and final verification
+
+- Ran the documented Mac updater and opened only the single installed app in Applications. Retained the original app and intermediate builds as verified archives. The Mac backup, four transfers, local credentials, account rows and balances, alert files, SQLite integrity and foreign keys passed comparison after shutdown. The three Mac accounts remain inactive with zero trades. Normal feed refresh retained the original market keys.
+- Fixed missing quotes and stale loading and live-account labels. The Mac camera now captures the visible chart area in WebKit without waiting for an animation frame and offers a retry after failure. Single and four-chart previews passed in windowed and fullscreen modes. Confirmed the expanded Analytics panels visually, along with prices, indicators, calendar data and alert visibility across launches.
+- All 52 tests passed (32 Node, 6 Rust, 7 updater, 7 offline companion) plus both layout profiles. In isolation, forced a failed capture, retried, attached a PNG to a fixture journal and verified chart drawings and timeframe after reload. Tested the Rust file writer in a temporary directory. The Vite chunk-size warning remains.
+- App closed and test lock released. No live alert delivery, trades, live broker reconciliation, staging, commits or pushes. Work remains on the local integration branch with a private recovery copy. Future live checks depend on user authorization and a Mac TradeLocker login or a real journal record. Normal monitoring may resume automatically. Keep the original PC archive and Mac backup.
+
+## 2026-12-30 • TradeMirror Mac icon and Dock shortcut
+
+- Applied the approved ICNS and four matching PNGs. Used the Mac updater and verified the single installed app, executable signature, embedded alert script and exact icon. The guarded launch displayed the dashboard. Quit normally and released the lock. Data, credentials and alert checks passed. No trades or notifications.
+- Updated the existing Dock bookmark in place. Confirmed one pin, unchanged order and the correct macOS icon. Saved the prior icons and older rollback archive in the private migration folder. The source remains uncommitted. No functional changes or full test rerun. Future Mac builds should retain these assets.
+
+## 2026-12-30 • Analytics V3 toolbar
+
+- Kept the chart toolbar on one line in single and Quad View. Moved zone and trend controls into separate click popups. Existing chart calculations, saved selections and Quad View lock rules remain in place.
+- TypeScript and the release build passed with the existing Vite chunk warning. Six chart tests, four profile tests and the isolated DESKTOP and MACBOOK layout checks passed, including 1200 × 700, popups, Escape, overlay settings, locked Quad View, previews, navigation and simulated fullscreen. Native Windows remains untested.
+- With Geoff’s approval, quit normally, ran the Mac updater, verified the signature and rollback archive and reopened the single installation in Applications. Confirmed the native single row and both popups. Left Analytics open with both closed. Existing work remains uncommitted on macbook/integration-2026-12-30 at 41d937c. No manual broker sync or delivery tests. Next check the toolbar on a Windows device when available.
+
+## 2026-12-30 • Visible overlay timeframes
+
+- Added the selected timeframes directly to the Supply / Demand and Trend Lines buttons. The popup toggles remain the source of truth. Other tools use abbreviated labels or icons when space is tight.
+- Isolated DESKTOP and MACBOOK checks passed for empty, mixed and full selections, including all 12 switches in one row at 1200 × 700. Checked locked Quad View, snapshots, navigation and simulated fullscreen. Six chart tests, four profile tests and the production build passed with the existing chunk warning.
+- Used the Mac updater, verified the signature and rollback archive, and confirmed the installed Analytics toolbar showed the saved weekly trend with no zones enabled. Left the app open. No changes to the native chart selections or manual broker sync. Work remains uncommitted at 41d937c. Native Windows verification remains open.
+
+## 2026-12-30 • Analytics panels below the chart
+
+- Reproduced a blank area beneath the MACBOOK chart with 30 calendar events. The event list stretched the row, and shorter windows also inherited the drawing rail’s height. Scoped CSS now lets the chart set the height and keeps both lists scrollable.
+- Added a populated calendar to the isolated fixture and verified independent scrolling, divider position and the first Strategies row. DESKTOP and MACBOOK layout checks passed, including 1200 × 700 on MACBOOK. All 12 chart and calendar tests, four profile tests and the release build passed with the existing Vite chunk warning.
+- Updated the single Applications installation, verified the signature and rollback archive, and reopened TradeMirror. Confirmed the AUD/JPY daily chart, Economic Calendar and Strategies in windowed and fullscreen views. Left the lower panels open with the saved daily zones and weekly trend. Work remains uncommitted on macbook/integration-2026-12-30 at 41d937c. No manual broker sync or alert tests. Native Windows verification remains open.
+
+## 2026-12-30 • Favorite indicators
+
+- Added Favorites above Strategies. The picker and the stars on both card views and expanded panels share one local selection. Copies use the existing renderer and candle cache, with a shared minute refresh for indicator cards. Original grid order and drag handles remain independent.
+- Both isolated device profiles passed the layout suite, including selection, search, expansion, removal, persistence across navigation, calendar scrolling and chart controls. Also added and removed all 30 favorites together in isolated tests, compared every copy with its original and verified horizontal navigation at 1200 × 700. Twelve chart/calendar and four profile tests passed. The Mac release build passed with the existing Vite chunk warning.
+- Updated the sole Applications installation and verified the signature and rollback archive. On the Mac, checked the 30-item picker, added Structure Stack, confirmed both stars and removed the test copy from Favorites. Left fullscreen Analytics open with the calendar and empty Favorites row above Strategies. Existing changes remain uncommitted at 41d937c on macbook/integration-2026-12-30. No manual broker sync or alert tests. Native Windows verification remains open.
+
+## 2026-12-30 • RSI reference lines
+
+- Added solid lines and labels at 40 and 60 on RSI (9) and RSI (14), preserving the dashed midpoint and existing scales. No signal changes.
+- Both profile layout suites passed with a temporary SVG check for each line and tick in the original, favorite and expanded views. Six chart and four profile tests passed. The Mac release build passed with its existing chunk warning.
+- Updated and reopened the sole Applications installation. Verified its signature, rollback archive, both native axes and the unchanged Favorites selection. Restored fullscreen Analytics with the lower panels and calendar open. Native Windows remains untested. Work remains uncommitted on macbook/integration-2026-12-30 at 41d937c.
+
+## 2026-12-30 • Reorder favorites and scroll strategy stacks
+
+- Favorites has independent drag handles, edge scrolling, Escape cancellation and Left/Right keyboard moves. The saved list controls both selection and order. Strategies now has 35 stacks, horizontal scrolling, arrow buttons and a range counter. Old grid swaps and the prior eight stack IDs are preserved.
+- DESKTOP and MACBOOK fixture suites passed, including reduced widths, paging through all 35 cards, favorites reordering, navigation persistence, expansion and calendar scrolling. Separate fixture checks passed for edge dragging both ways, dropping outside, loading a previous 30-card layout and matching all 35 expanded and starred stacks to originals with 1,000 bars per timeframe. TypeScript, 17 stack/chart/calendar tests and four device-profile tests passed. Mac release built with the existing Vite chunk warning.
+- Updated and reopened the sole Applications installation. Verified signature and rollback archive (RSI release), four saved favorites and handles after restart, and native horizontal paging. Restored fullscreen Analytics with lower panels and the right panel open. No manual broker sync or alert tests. Work remains uncommitted on macbook/integration-2026-12-30 at 41d937c. Next device check is native Windows scrolling and reordering. Include the untracked indicator source and tests in any authorized transfer.
+
+## 2026-12-30 • RSI 14 chart pane
+
+- Added a resizable lower pane with its own 0–100 scale, prominent 40/60 levels, shared crosshair and Indicators switch. The lightweight chart response includes RSI 14 from the existing Rust calculation on the same candles. No additional network poll. Quote formatting is scoped to price series, and drawing gestures ignore the oscillator.
+- TypeScript, 17 JS tests and all eight Rust library tests passed, including parity with the full indicator engine. Both isolated profiles passed chart mode/timeframe switching, RSI rendering and visibility, navigation, lower cards and snapshots. The MacBook fixture also verified drawing isolation and four Quad View panes. Extra checks on both profiles covered divider dragging, retaining the split on timeframe change and restoring visibility after navigation.
+- Mac release built with the existing Vite chunk warning. Updated and reopened the sole Applications installation. Verified signature, rollback archive and the live AUD/JPY daily RSI pane above Favorites with the calendar open and all six saved favorites in order. No manual broker sync or alert tests. Next device check is native Windows pane sizing. Work remains unstaged on macbook/integration-2026-12-30 at 41d937c. Include src/lib/rsiPane.ts with frontend and Rust changes on any authorized transfer.
+
+## 2026-12-30 • Taller price chart
+
+- On MACBOOK with lower panels open, the chart now uses 60% of viewport height within 220–740 px. A single chart starts at 80% price and 20% RSI. The divider remains draggable. Quad View keeps 75% price and 25% RSI.
+- Both device layout suites, TypeScript, 17 JS tests and eight Rust library tests passed. At 1710 × 1073 the price plot increased from about 349 to 492 px with RSI and all six Favorites visible. Verified divider dragging in the fixture.
+- Updated and reopened /Applications/trademirror.app. Verified the signature and rollback archive. Restored fullscreen Analytics and confirmed the taller AUD/JPY daily chart, RSI, saved Favorites order and open Economic Calendar. No manual broker sync or alert tests. Work remains unstaged on macbook/integration-2026-12-30 at 41d937c. Native Windows sizing remains to be checked.
+
+## 2026-12-30 • Reopen the last workspace and match the chart RSI to the card
+
+- Implemented D-024. Saved the page, sidebar, Dashboard view, Settings tab, Analytics layout, scrolling, chart viewport, RSI split and Quad View tiles. The chart now shares the RSI card palette, band and guides, with a Rust five-bar RSI average on the existing candle batch. Temporary menus, forms and pending actions stay closed.
+- Both device fixture suites passed, including reduced widths, reload with saved zoom and divider, calendar/strategy scrolling, rendered blue and amber traces, navigation, snapshots and independent Quad View settings. TypeScript, 20 JS tests, 8 Rust library tests and diff checks passed. The existing Vite chunk warning remains.
+- The first Mac restart restored the view in a window. macOS saved both maximized and fullscreen, so startup now restores geometry and chooses one mode. Reinstalled and verified the signed executable, rollback archive and automatic fullscreen return to the daily chart, folded sidebar, Economic Calendar, RSI and six Favorites in order. Left the sole Applications installation open. No manual broker sync or alert delivery tests.
+- Work remains unstaged on macbook/integration-2026-12-30 at 41d937c. Include the new workspace files, tests and Cargo lock changes in a future handoff. Next checks are native Windows and alternate monitor/windowed geometry.
+
+## 2026-12-30 • RSI shading
+
+- The chart pane, RSI 9 and RSI 14 cards, Favorites and expanded views shade only 30–40 and 60–70 with a shared 3% white tint. Lines and calculations are unchanged.
+- TypeScript and 20 JS tests passed. Both device layout suites passed including checks of the rendered card bands, reduced widths and saved workspace. A separate renderer check covered the single chart and all four Quad View tiles.
+- Updated and reopened /Applications/trademirror.app. Verified the executable signature, rollback archive and fullscreen chart and Favorite after restart. No manual broker sync or alert tests. Work remains unstaged on macbook/integration-2026-12-30 at 41d937c. Native Windows appearance remains to be checked.
+
+## 2026-12-30 • RSI contrast
+
+- Darkened 40–60 with a 25% black tint and brightened 30–40 and 60–70 with a 5% white tint across chart panes and cards. The other regions, guides and calculations are unchanged.
+- TypeScript, 20 JS tests, both full device layout suites and a separate canvas check for single and Quad View passed. The fixture now checks all three fills and boundaries in original, favorite and expanded cards.
+- Updated /Applications/trademirror.app, checked executable signature and rollback archive, then verified the chart and Favorite in the restored fullscreen workspace. No Rust test rerun, manual broker sync or alert tests. Changes remain unstaged on macbook/integration-2026-12-30 at 41d937c. Native Windows appearance remains to be checked.
+
+## 2026-12-30 • RSI visibility
+
+- Increased the contrast of the two light slate bands against the dark 40–60 center in all RSI views. The previous style was hard to see on Geoff's display. A new regression check samples actual chart pixels. Median outer/center/outer brightness went from 30/13/30 in the old desktop fixture to 59/10/59 on both device profiles.
+- TypeScript, 20 JS tests, both device layout suites and a separate single and Quad View renderer check passed. Updated and reopened /Applications/trademirror.app. Checked the executable signature, rollback archive and the visible bands on the main chart and RSI Favorite in the restored Mac workspace.
+- No Rust test rerun or manual broker or alert tests. Work remains unstaged on macbook/integration-2026-12-30 at 41d937c. Next visual check is native Windows when available.
+
+## 2026-12-30 • Selected RSI shading
+
+- Geoff chose preview B's 40–60 center with barely tinted 30–40 and 60–70 edges. Matched the preview's 8.2% slate center and used 2% on both edges. All RSI views share the fills. Guides and data are unchanged.
+- Both device suites measured 22/35/22 outer/center/outer brightness. TypeScript, 20 JS tests and a separate comparison of the chart and four Quad View renderers against the preview passed. No Rust rerun or manual broker or alert tests.
+- Updated /Applications/trademirror.app and checked the executable signature and rollback archive. The app reopened windowed this time. Restored fullscreen with the existing control and verified the chart, Favorite and previous layout. Recheck intermittent fullscreen restoration separately and verify appearance on native Windows when available. Work remains unstaged on macbook/integration-2026-12-30 at 41d937c.
+
+## 2026-12-30 • Compact chart timeframe selector
+
+- Replaced the seven inline Chart buttons with one button showing the current timeframe. Chart now uses the Supply / Demand and Trend Lines popup component. Opening focuses the selected timeframe. Selection closes the popup and returns focus. Quad View keeps its value-only buttons and uses the same seven choices.
+- TypeScript, 20 JS tests and both full device layout suites passed. Checked selection, saved timeframe, Escape, menu switching, compact widths, snapshots and Quad View lock, independence and reload. No Rust rerun, manual broker sync or alert tests.
+- Updated /Applications/trademirror.app and checked the executable signature and rollback archive. On the Mac the fullscreen workspace returned automatically. Verified the one-row toolbar, all seven options and dismissal with 1D retained. Native Windows appearance remains to be checked. Work remains unstaged on macbook/integration-2026-12-30 at 41d937c.
+
+## 2026-12-30 • Chart Alerts popup
+
+- Moved per-instrument alert management into a dialog opened by the bell immediately before the Snapshot divider. AI Synthesis fills the pinned row. Older saved orders drop the retired Alerts slot and retain indicator swaps. Alert polling and persistence stay on the page.
+- TypeScript, 20 JS tests, saved-order checks and both isolated device suites passed. Checked bell placement, add, direction, settings, unsaved edits across dismissal, save, delete, focus, Escape, reduced widths, snapshots and Quad View. No live alert test, manual broker sync or Rust test rerun.
+- Updated /Applications/trademirror.app and verified the executable signature and rollback archive. Fullscreen returned automatically. Verified the bell, popup and Escape on the Mac. Work remains unstaged on macbook/integration-2026-12-30 at 41d937c. Include AlertsPanel.css with the pending changes for the next native Windows check.
+
+## 2026-12-30 • Active alert bell and AI Synthesis removal
+
+- Removed the AI Synthesis row, divider, expanded panel and layout state. Kept the shared result for Analytics accent colors. Older layouts skip both former pinned panels while retaining the lower card order.
+- The toolbar and popup bells turn yellow only for enabled, watching alerts on the selected instrument. The companion’s latest status and hit details now refresh even when a row has unsaved edits.
+- TypeScript, 20 JS tests, seven offline Python alert tests, nine order checks and both isolated layout suites passed. Tested simulated triggers during edits, multiple alerts, unrelated instruments, inactive states, reduced sizes, Quad View and reopening legacy layouts. No Rust rerun, manual broker sync or live alert tests.
+- Updated /Applications/trademirror.app. Verified the executable signature, rollback archive, restored fullscreen chart, removed row, gray bell and empty Alerts popup. Active yellow was tested in the isolated profiles. Native Windows appearance remains to check. Changes remain unstaged on macbook/integration-2026-12-30 at 41d937c. Include AlertsPanel.css with the pending work.
+
+## 2026-12-30 • Prior high and low alerts, Mac notifications and chart RSI
+
+- Added Activate all four to the Alerts popup, using completed daily and weekly candle levels. Each fixed level triggers once on a touch or crossing. Matching watches are reused. Added per-alert Mac routing and permission controls, a native delegate and a companion event pipe. Shared file locking and atomic writes protect concurrent changes. See D-025. Set the chart pane’s blue RSI to 1 px.
+- TypeScript, 20 JS tests, 11 Rust tests, 10 offline companion tests and both isolated layout profiles passed. The first layout check required exact RGB pixels. It now verifies the 1 px stroke directly and samples antialiased pixels. Both profiles retained the 22/35/22 shades. Covered failure handling, simultaneous activations, price gaps, mocked routing, compact Quad View, fullscreen and navigation.
+- Verified the release, updated /Applications/trademirror.app, checked its executable signature, packaged companion, linked notification framework and rollback archive, then reopened it. Verified the running companion, restored fullscreen chart, thinner RSI, new popup controls and pending Mac permission. No live alerts created, messages sent, permissions granted or manual broker operations. Next check, with Geoff’s approval, is end-to-end delivery after Allow and native Windows behavior.
+- Unstaged on macbook/integration-2026-12-30 at 41d937c. Preserve alert_store.rs, notifications.m, notifications.rs, rsiPane.ts and the rest of the pending work together on transfer.
+
+## 2026-12-30 • Alerts popup height
+
+- Kept the empty popup compact. Added rows expand it up to 92% of the available height, then only the list scrolls. Removing rows shrinks it.
+- Both isolated layout profiles passed, including reduced sizes, navigation, fullscreen, Quad View and long lists. An empty-to-five-row check measured 204, 215, 263, 311, 359 and 407 px on both profiles and reversed on deletion. Verified the release and updated /Applications/trademirror.app, checked the executable signature and rollback archive, reopened fullscreen and verified the compact empty popup. No live alerts created or sent. No backend changes or unit test rerun.
+- Changes remain unstaged on macbook/integration-2026-12-30 at 41d937c. Include AlertsPanel.css and the revised layout check when transferring. Next check is native Windows appearance.
+
+## 2026-12-30 • Mac notification permission fix
+
+- Confirmed that macOS rejected the request because the linker signing identifier differed from the app bundle ID. Enabled local ad hoc signing for the Mac bundle and added strict signature, nested code and identifier checks before replacement. See D-026.
+- All nine isolated updater tests passed, including mismatched identity and damaged resources. The release check and in-place update passed. Verified the installed bundle and rollback archive, reopened fullscreen and confirmed the companion was running.
+- Retried Enable Mac notifications. The system reported authorization granted without an error. Reopened Alerts and verified Mac notifications on. The settings shortcut opened the enabled TradeMirror page in System Settings. No test alert, live alert activation, manual broker operations or presentation preference changes. No frontend changes or layout rerun. Next optional check is end-to-end delivery with explicit authorization.
+- Unstaged on macbook/integration-2026-12-30 at 41d937c. Include src-tauri/tauri.macos.conf.json, scripts/update_mac.py and tests/test_update_mac.py together when transferring the pending work.
+
+## 2026-12-30 • Notification delivery check
+
+- At Geoff’s request, clicked Test once in the installed Alerts popup. Confirmed the in-app toast and separate native TradeMirror and Telegram notifications in macOS Notification Center. No price alert was armed. Automatic delivery on a market trigger remains a separate check requiring authorization. Documentation only, unstaged on macbook/integration-2026-12-30 at 41d937c.
+
+## 2026-12-30 • TradeMirror notification sound
+
+- Replaced the default alert sound with a 1.02-second two-tone Chime. Mac notifications use the alert’s selected sound, matching the in-app preview. An authorized Mac notification suppresses duplicate in-app playback. Telegram routing and system preferences are unchanged.
+- TypeScript, 23 JS tests, 12 Rust tests, 10 offline Python tests and both isolated device profiles passed. Verified the release, installed signature, archive and packaged companion, compared all four installed PCM files to source and checked their formats. Reopened the installed app and verified Mac notifications stayed on. Previewed the Chime file. No new live test was sent. A live sound check is still optional with authorization.
+- Unstaged on macbook/integration-2026-12-30 at 41d937c. Include public/alert-sounds, tests/alertSound.test.mjs, the companion, Mac resources and app changes together on transfer.
+
+## 2026-12-30 • Mac notification sound selection
+
+- Sent the requested Test once before updating. Confirmed the native and Telegram banners and heard the new two-tone Chime. No additional test messages or live market triggers.
+- Added Alerts → Mac Sound… with local Preview, app and system presets, audio import and per-alert reset. Registered the app notification settings callback. System Settings on this Mac still showed only the sound switch. Left the original selection and system preferences unchanged.
+- Passed TypeScript, 23 JS tests, 12 Rust tests, 10 offline runtime tests, 9 updater tests, both layout profiles and isolated native sound checks. Checked decoding of 14 Mac sounds, four bundled WAVs and an AAC sample. Verified the release, installed signature, packaged resources, rollback archive and restarted companion. In the installed picker, verified preset selection, a WAV import, Cancel and reopening. End-to-end delivery with an imported sound remains unverified. Next optional check is a user-selected sound and an authorized Test.
+- Unstaged on macbook/integration-2026-12-30 at 41d937c. Include src-tauri/src/notification_sounds.h and .m, the notification bridge, build and UI changes, fixtures and tests/notificationSounds.m with the earlier pending changes on transfer.
+
+## 2026-12-30 • Saved Mac sound check
+
+- Confirmed Chime was selected in the installed picker. Sent one authorized Test and verified the sound, native Mac banner and Telegram banner. No settings or price alerts changed. Imported file delivery remains untested. Documentation only, unstaged on macbook/integration-2026-12-30 at 41d937c.
+
+## 2026-12-30 • Persistent banners, Telegram switch and Chime correction
+
+- Correction to the saved sound check above. Both banners arrived and audio played, but that did not establish a match with Preview. Geoff reported a mismatch. The mixed recording was unavailable for a conclusive comparison. The new override uses Preview’s player and the same file for Test and Mac alerts. No new test message or market alert was sent.
+- Set the Mac alert style to Persistent. Added Telegram beside Test for all instruments and tests, preserving per-alert settings. Left Telegram on. Confirmed the switch, saved Chime, sound permission and Persistent style after the signed update. Verified the companion process, installed script, Chime and backup.
+- TypeScript, 23 JS, 13 Rust, 20 Python, both isolated device layouts and the native audio checks passed. A mock notification center checked file identity, single playback routing and disabled permissions. No live playback or Focus verification on the new build. Next optional check is an authorized Mac-only Test with Telegram off.
+- Unstaged on macbook/integration-2026-12-30 at 41d937c. Transfer the companion, app, bridge and tests together. Keep runtime preferences and credentials local.
+
+## 2026-12-30 • Recurring price levels and numbered notifications
+
+- Moved Test left of Telegram. Added individual and group switches, repeat contacts, ordinal notifications and the 6 PM New York refresh for the four prior highs and lows. See D-028.
+- TypeScript, 23 JS, 14 Rust and 25 Python tests passed. Both isolated device layouts passed, including two hits in one polling interval. Mocked routes covered repeat contacts, holding, restarts, DST boundaries and refresh failures.
+- Verified the Mac preflight, signed update at `/Applications/trademirror.app`, previous app archive, installed companion script and running process. Reopened Alerts and verified the control order and reset text. No presets enabled or test messages sent in this change. Live touch delivery and the actual rollover remain unverified. Next optional check requires an authorized live preset.
+- Changes remain unstaged on macbook/integration-2026-12-30 at 41d937c. Transfer the UI, alert store, companion and tests together. Keep local settings, alert history and credentials outside Git.
+
+## 2026-12-30 • Numbered test alert
+
+- Updated Test to preview Yesterday High, 2nd touch for the selected instrument. The preview uses the active level when available or a sample price. Verified one authorized test in the app and both TradeMirror and Telegram banners in Notification Center. The alert file and hit log stayed unchanged. Real market delivery and rollover still require separate verification.
+- TypeScript, 14 Rust tests, three alert sound tests, both isolated layouts and Mac release checks passed. Verified the signed installation, backup and running companion. Changes remain unstaged on macbook/integration-2026-12-30 at 41d937c. Keep the frontend and native test command together.
+
+## 2026-12-30 • Touch directions and Mac system notifications
+
+- Added From above, From below or Direction unknown to recurring and custom touches. The previous observed side determines the direction even on a gap. Test simulates a second touch from below. The MacBook uses system delivery for Test and market hits. Older alerts without a Mac choice inherit their in-app preference. See D-029.
+- Passed TypeScript, 29 Python, 14 Rust and 23 JS tests and both isolated layouts. Mocked exact touches, gaps, repeats, resets, native routing and opt-outs. Verified that MacBook counts update without an in-app card or playback while Desktop retains both.
+- Verified the signed update, backup, installed script and running companion. Mac notifications were on and Telegram remained off. Alert records and hit history were unchanged. No live notification sent for this update. A future authorized Test can confirm the new banner on this Mac.
+- Unstaged on macbook/integration-2026-12-30 at 41d937c. Transfer the supervisor, alert store, companion, profile helper, UI and tests together. Keep local data and credentials off Git.

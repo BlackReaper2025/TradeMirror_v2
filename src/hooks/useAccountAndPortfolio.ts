@@ -10,7 +10,7 @@
 import { useEffect, useState, useCallback } from "react";
 import { useDatabase } from "../db/DatabaseProvider";
 import { tradeEvents } from "../lib/tradeEvents";
-import { getSettings, getAccount, getPortfolio, type Account } from "../db/queries";
+import { getSelectedAccount, getPortfolio, type Account } from "../db/queries";
 
 export interface PortfolioItem { name: string; value: number; color: string }
 
@@ -28,9 +28,8 @@ const listeners = new Set<(data: AccountAndPortfolio) => void>();
 function fetchAccountAndPortfolio(): Promise<AccountAndPortfolio> {
   if (inFlight) return inFlight;
   inFlight = (async () => {
-    const settings = await getSettings();
     const [account, portfolio] = await Promise.all([
-      getAccount(settings?.selectedAccountId ?? "acc-1"),
+      getSelectedAccount(),
       getPortfolio(),
     ]);
     const next = { account, portfolio };

@@ -236,3 +236,15 @@ approved source checkpoint and push; see the current handoff above.
 Start the next Codex conversation with AGENTS.md's mandatory startup procedure
 and this guide. The checkpoint and private archive are complementary: neither
 alone proves a complete, functioning migration.
+
+## MacBook handoff follow-up (2026-12-30)
+
+The MacBook verified the archive and prepared the migration on independent copies. The legacy desktop restoration instructions above are historical. Keep the PC archive private and do not restore Windows credentials over the Mac. Only the Mac account records and balances are intended for this migration. The old PC trade history, screenshots, trade-related rows and broker links remain recoverable separately. After approval, the in-place merge was verified against the staged copy. The live database has the v10 ledger and all original Mac candle keys. Never re-run the purge manually or apply the merge a second time. Keep the previous app closed until the updated version is installed.
+
+The integrated Mac bundle ships just the Python companion script. Its interpreter is the user-local venv at `~/Library/Application Support/TradeMirror Runtime/venv/bin/python`. Recreate that venv on another machine using Python 3.12 and `TradeMirror_Alert_Test/requirements.txt`. The Mac companion reads the OANDA first line and Telegram values from the same files as the Rust backend. A local .env is only used by the non-Mac flow. Keep the script, interpreter and working credentials available before native acceptance testing. The Mac Keychain is separate from Windows credentials.
+
+## Installed Mac release (2026-12-30)
+
+The verified update in `/Applications/trademirror.app` supersedes the pre-install instructions above. Launch only that installation. The Mac has all required runtime files locally. Expansion can be ejected for TradeMirror. Keep the original encrypted archive and Mac backup. Private recovery snapshots reside under `~/Library/Application Support/TradeMirror Migration`. The Phase 9 folder contains the original application archive, the merged data from before first launch and verified release sources. The automatic updater archive holds the most recent intermediate build. Never open the original build against the migrated database.
+
+The temporary validation lock has been released. On the next normal launch, 14 watching alerts may resume. Six previously triggered alerts stayed triggered. Coordinate monitoring across computers to avoid duplicate delivery.

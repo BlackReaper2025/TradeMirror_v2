@@ -38,3 +38,17 @@ TradeMirror_Alert_Test/alert_log.json
 # Python bytecode cache
 __pycache__/
 *.pyc
+
+# Private machine-local recovery data and integration secrets
+TradeMirror-private-*.7z
+.trademirror/
+trademirror.db
+trademirror.db-wal
+trademirror.db-shm
+google-credentials.json
+oanda-api-key.txt
+telegram-bot-token.txt
+telegram-chat-id.txt
+sheets-api-key.txt
+reversal_settings.json
+TradeMirror_Alert_Test/.venv/

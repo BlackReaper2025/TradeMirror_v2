@@ -1,4 +1,4 @@
-// ─── DatabaseProvider — initializes DB and seeds demo data on first launch ───
+// ─── DatabaseProvider — initializes DB and restores preferences ───
 import {
   createContext,
   useContext,
@@ -9,6 +9,7 @@ import {
 import { initDb } from "./index";
 import { runMigrations } from "./migrations";
 import { seedIfEmpty } from "./seed";
+import { loadPreferencesFromDb } from "../lib/preferences";
 
 interface DbContextValue {
   ready: boolean;
@@ -41,8 +42,9 @@ export function DatabaseProvider({ children }: { children: ReactNode }) {
         await initDb();
         console.log("[DatabaseProvider] DB open. Running migrations …");
         await runMigrations();
-        console.log("[DatabaseProvider] Running seed check …");
-        await seedIfEmpty();
+        if (import.meta.env.DEV) await seedIfEmpty();
+        console.log("[DatabaseProvider] Loading preferences …");
+        await loadPreferencesFromDb();
         console.log("[DatabaseProvider] Boot complete — setting ready.");
         if (!cancelled) setReady(true);
       } catch (err) {

@@ -44,7 +44,14 @@ export function AccountSummaryPanel({
 }: Props) {
   const [period, setPeriod] = useState<StatPeriod>("Today");
 
-  if (!account) return null;
+  if (!account) return (
+    <Panel className="tm-account-summary h-full flex flex-col justify-center items-center gap-2 text-center">
+      <h2 className="text-sm font-semibold">No active account</h2>
+      <p className="text-xs" style={{ color: "var(--text-muted)" }}>
+        Choose Settings → Accounts → New to get started.
+      </p>
+    </Panel>
+  );
 
   const s      = period === "All Time" ? allTimeStats : period === "Monthly" ? monthlyStats : period === "Weekly" ? weeklyStats : todayFullStats;
 

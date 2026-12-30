@@ -37,6 +37,8 @@ struct OandaResponse {
 
 #[derive(Deserialize)]
 struct OandaCandle {
+    #[serde(default)]
+    complete: bool,
     time:     String,
     volume:   u64,
     mid:      OandaMid,
@@ -92,32 +94,8 @@ fn fetch_tf_inner(
     count:       u32,
     to:          Option<&str>,
 ) -> Result<Vec<RawCandle>, String> {
-    let mut url = format!(
-        "{}/instruments/{}/candles?granularity={}&count={}&price=M",
-        BASE_URL, instrument, granularity, count,
-    );
-    if let Some(to_iso) = to {
-        // Percent-encode the colons in the RFC3339 timestamp for the query string.
-        url.push_str(&format!("&to={}", to_iso.replace(':', "%3A")));
-    }
-
-    let response = client()
-        .get(&url)
-        .header("Authorization", format!("Bearer {}", api_key))
-        .header("Accept-Datetime-Format", "RFC3339")
-        .send()
-        .map_err(|e| format!("OANDA request failed: {}", e))?;
-
-    if !response.status().is_success() {
-        let status = response.status();
-        let body   = response.text().unwrap_or_default();
-        return Err(format!("OANDA error {}: {}", status, body));
-    }
-
-    let parsed: OandaResponse = response.json()
-        .map_err(|e| format!("OANDA parse error: {}", e))?;
-
-    let candles = parsed.candles
+    let parsed = request_candles(api_key, instrument, granularity, count, to)?;
+    Ok(parsed.candles
         .into_iter()
         .map(|c| {
             let raw_date = c.time.get(..10).unwrap_or(&c.time);
@@ -139,9 +117,74 @@ fn fetch_tf_inner(
                 volume: c.volume as f64,
             }
         })
-        .collect();
+        .collect())
+}
 
-    Ok(candles)
+fn request_candles(
+    api_key: &str,
+    instrument: &str,
+    granularity: &str,
+    count: u32,
+    to: Option<&str>,
+) -> Result<OandaResponse, String> {
+    let mut url = format!(
+        "{}/instruments/{}/candles?granularity={}&count={}&price=M",
+        BASE_URL, instrument, granularity, count,
+    );
+    if let Some(to_iso) = to {
+        // Percent-encode the colons in the RFC3339 timestamp for the query string.
+        url.push_str(&format!("&to={}", to_iso.replace(':', "%3A")));
+    }
+
+    let response = client()
+        .get(&url)
+        .header("Authorization", format!("Bearer {}", api_key))
+        .header("Accept-Datetime-Format", "RFC3339")
+        .send()
+        .map_err(|e| format!("OANDA request failed: {}", e))?;
+
+    if !response.status().is_success() {
+        let status = response.status();
+        return Err(format!("OANDA error {}", status));
+    }
+
+    response.json()
+        .map_err(|e| format!("OANDA parse error: {}", e))
+}
+
+pub fn last_completed_range(api_key: &str, instrument: &str, tf: &str) -> Result<(f64, f64), String> {
+    completed_range(request_candles(api_key, instrument, tf, 3, None)?)
+}
+
+// The newest candle may itself be complete when the market is closed.
+fn completed_range(response: OandaResponse) -> Result<(f64, f64), String> {
+    let bar = response.candles.into_iter().rev().find(|c| c.complete)
+        .ok_or("No completed candle")?;
+    let high = parse_f64(&bar.mid.h);
+    let low = parse_f64(&bar.mid.l);
+    if !high.is_finite() || !low.is_finite() || low <= 0.0 || high < low {
+        return Err("Invalid completed candle".into());
+    }
+    Ok((high, low))
+}
+
+#[cfg(test)]
+mod completed_candle_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn require_confirmed_prices_and_use_most_recent_complete_candle() {
+        let bar = |complete, high: &str| json!({"complete":complete,"time":"fixture","volume":1,
+            "mid":{"o":"2","h":high,"l":"1","c":"2"}});
+        let range = |candles| completed_range(serde_json::from_value(json!({"candles":candles})).unwrap());
+        assert_eq!(range(vec![bar(true,"3"), bar(false,"9")]).unwrap(), (3.,1.));
+        assert_eq!(range(vec![bar(true,"3"), bar(true,"4")]).unwrap(), (4.,1.));
+        assert!(range(vec![bar(false,"3")]).is_err());
+        for bad in ["0", "NaN", "bad", "0.5"] {
+            assert!(range(vec![bar(true,"3"), bar(true,bad)]).is_err());
+        }
+    }
 }
 
 fn parse_f64(s: &str) -> f64 {
